@@ -1,13 +1,40 @@
 # Scriptorium EPUB
 
 A home scriptorium for e-books: small Python scripts that turn PDFs into EPUB and keep an EPUB
-collection in order:
+collection in order.
+
+**The main goal is the best possible PDF → EPUB conversion, with no compromise on quality.**
+Every page is read from its picture twice by a recognition engine and checked word by word against
+the PDF text layer. The book should come out as if a person who sees the page had carefully
+retyped it: real paragraphs, joined hyphenation, bold and italic, headings, lists, tables, formulas,
+footnotes and the book's own table of contents. Not a line is lost and no word is made up. Speed is
+not a goal: a long book may take a night, and a stopped run goes on from the same page.
+
+### Your own library server, in one double-click
+
+`make_server.py` turns any folder of EPUBs into a **personal online library**: a catalog with
+covers, search and a built-in reader. Next to it go the launchers: double-click
+`Open Library (network)` and the library is up. It opens on your phone, tablet and laptop over home
+Wi-Fi, and from anywhere in the world when your router forwards a port to it over https. It needs
+nothing to install, no cloud and no subscription, and the books never leave your computer.
+
+- **Accounts and sync:** each reader signs in once per device and finds their reading place,
+  bookmarks, folders and recently opened books on every device.
+- **An app on the phone:** install the library like an app and keep books on the device to read
+  offline.
+- **Only for your people:** devices that are not signed in see only the sign-in page, and the
+  launcher's window shows who is reading what.
+
+See [Open Library launchers](#open-library-launchers) for the details.
+
+### The scripts
 
 - **`epub_rename.py`** — copies books from `In/` into `Out/Books/<Author>/<Author> - <Title>.epub`,
   using the author and title stored inside each book, and verifies every copy.
-- **`make_server.py`** — builds `index.html`, an offline catalog of a book folder
-  with covers, search, sorting and a built-in reader. It runs automatically at the end of `epub_rename.py`
-  and can also be used on its own for any folder.
+- **`make_server.py`** — builds `index.html`, a catalog of a book folder with covers, search,
+  sorting and a built-in reader, plus the launchers that serve it as your own library server
+  (above). It runs automatically at the end of `epub_rename.py` and can also be used on its own
+  for any folder.
 - **`fix_cover.py`** — makes sure every book has a cover that readers and catalogs can find:
   marks the cover picture when the book doesn't, or draws one from the title and author,
   removes references to files the book doesn't contain, and repairs a first page that shows a
@@ -24,8 +51,8 @@ No dependencies besides Python (`pdf2epub.py` also needs the free
 ## Quick start
 
 ```bash
-git clone https://github.com/<your-username>/epub-rename.git
-cd epub-rename
+git clone https://github.com/ndm234234/scriptorium-epub.git
+cd scriptorium-epub
 mkdir In                      # put your .epub files here
 python3 epub_rename.py        # sorts books into Out/ and builds Out/index.html
 ```
