@@ -10,6 +10,7 @@ jobs:
   python:
     name: Python ${{ matrix.python }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -20,10 +21,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install Poppler (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Install Poppler (macOS)
+        if: runner.os == 'macOS'
+        run: brew install poppler
+      - name: Install Poppler (Windows)
+        if: runner.os == 'Windows'
+        run: choco install poppler -y --no-progress
       - name: Install test tools
-        run: python -m pip install pytest pillow
+        run: python -m pip install pytest pytest-timeout pillow
+      # The recognition engine runs on Linux x86-64 only, so its tests run on Linux only.
       - name: Run tests
-        run: python -m pytest -q tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then extra=""; else extra="--ignore=tests/test_engine.py"; fi
+          python -m pytest -q --timeout=120 $extra tests
 
   sync-client:
     name: Sync client (Node)
