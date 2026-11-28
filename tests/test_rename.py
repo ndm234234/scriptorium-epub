@@ -1,5 +1,6 @@
 """epub_rename.py sorts books into Out/Books/<Author>/ and builds the catalog in Out/."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,9 @@ def make_epub(path, author, title):
 
 
 def run(cwd):
-    return subprocess.run([sys.executable, str(SCRIPT)], cwd=cwd, capture_output=True, text=True)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")   # it prints emoji, whatever the code page
+    return subprocess.run([sys.executable, str(SCRIPT)], cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8", env=env)
 
 
 class RenameLayoutTest(unittest.TestCase):

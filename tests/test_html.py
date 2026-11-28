@@ -14,7 +14,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 class PageBlocksTest(unittest.TestCase):
     def setUp(self):
-        self.blocks = page_blocks((FIXTURES / "chapter_page.html").read_text(), page=38)
+        self.blocks = page_blocks((FIXTURES / "chapter_page.html").read_text(encoding="utf-8"), page=38)
 
     def test_headings_paragraphs_bold(self):
         kinds = [b.kind for b in self.blocks]
@@ -109,7 +109,7 @@ class JoinPagesTest(unittest.TestCase):
 
 class TocTest(unittest.TestCase):
     def test_toc_table(self):
-        blocks = page_blocks((FIXTURES / "toc_page.html").read_text(), page=7)
+        blocks = page_blocks((FIXTURES / "toc_page.html").read_text(encoding="utf-8"), page=7)
         tocs = tocs_from_blocks(blocks)
         self.assertEqual(len(tocs), 1)
         toc = tocs[0]
@@ -121,7 +121,7 @@ class TocTest(unittest.TestCase):
         self.assertEqual(toc.pages, [7])
 
     def test_toc_continues_on_next_page(self):
-        first = page_blocks((FIXTURES / "toc_page.html").read_text(), page=7)
+        first = page_blocks((FIXTURES / "toc_page.html").read_text(encoding="utf-8"), page=7)
         second = page_blocks("<table>" + "".join(
             f"<tr><td><b>ШАГ {n}</b></td><td><b>{30 + n * 10}</b></td></tr>" for n in range(1, 6)) + "</table>", page=8)
         blocks = first + [Block("page", level=8, page=8)] + second
@@ -132,7 +132,7 @@ class TocTest(unittest.TestCase):
         self.assertEqual([b.kind for b in blocks], ["h", "toc", "page"])
 
     def test_ordinary_table_is_not_toc(self):
-        blocks = page_blocks((FIXTURES / "chapter_page.html").read_text(), page=38)
+        blocks = page_blocks((FIXTURES / "chapter_page.html").read_text(encoding="utf-8"), page=38)
         self.assertEqual(tocs_from_blocks(blocks), [])
 
 

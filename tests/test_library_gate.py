@@ -28,7 +28,7 @@ def server(tmp_path_factory):
     (lib / ".index" / "library.json").write_text("{}", encoding="utf-8")
     (lib / "Jane Doe - A Quiet Harbour.epub").write_bytes(b"PK-book")
     proc = subprocess.Popen([sys.executable, str(lib / "library_sync.py"), "--serve", str(lib), "--port", "0", "--gate"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     line = proc.stdout.readline()
     m = re.search(r"127\.0\.0\.1:(\d+)/", line)
     assert m, line

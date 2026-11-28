@@ -35,13 +35,11 @@ jobs:
       - name: Install test tools
         run: python -m pip install pytest pytest-timeout pillow
       # The recognition engine runs on Linux x86-64 only, so its tests run on Linux only.
-      # On Windows the server tests hang for now, so they are left out there.
       - name: Run tests
         shell: bash
         run: |
           extra=""
           if [ "$RUNNER_OS" != "Linux" ]; then extra="--ignore=tests/test_engine.py"; fi
-          if [ "$RUNNER_OS" = "Windows" ]; then extra="$extra --ignore=tests/test_sync_servers.py"; fi
           python -m pytest -q -rf --timeout=120 $extra tests
 
   sync-client:

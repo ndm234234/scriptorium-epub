@@ -17,6 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_contract import run_contract  # noqa: E402
 
 LAUNCHERS = Path(__file__).resolve().parent.parent / "launchers"
+# The .sh launchers are for Linux and macOS; Windows has the .bat ones (test_windows_launchers.py).
+SH_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="the .sh launchers are not for Windows")
+SH = lambda kind: pytest.param(kind, marks=SH_ONLY)
 
 
 def _library(tmp_path):
@@ -54,7 +57,7 @@ def _free_port():
         return s.getsockname()[1]
 
 
-@pytest.mark.parametrize("kind", ["Open Library.sh", "Open Library (network).sh", "serve"])
+@pytest.mark.parametrize("kind", [SH("Open Library.sh"), SH("Open Library (network).sh"), "serve"])
 def test_python_launchers_pass_contract(tmp_path, kind):
     lib = _library(tmp_path)
     env = dict(os.environ, LIBRARY_NO_BROWSER="1")
@@ -65,7 +68,7 @@ def test_python_launchers_pass_contract(tmp_path, kind):
         ports = range(48765, 48785) if kind == "Open Library.sh" else range(48865, 48885)
         cmd = ["sh", str(lib / kind)]
     code = None
-    proc = subprocess.Popen(cmd, cwd=lib, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.Popen(cmd, cwd=lib, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     try:
         port = _find(lib, ports, proc)
         code = (lib / ".sync" / "code.txt").read_text(encoding="utf-8").strip()
@@ -124,13 +127,14 @@ def _ask(base, method, path, ua, body=None, token=None):
         return e.code, None
 
 
+@SH_ONLY
 def test_network_window_names_who_is_signed_in(tmp_path):
     """The window shows each device's account: on sign-in, on its first sync, gone on sign-out."""
     lib = _library(tmp_path)
     (lib / "Jane Doe - A Quiet Harbour.epub").write_bytes(b"PK")
     env = dict(os.environ, LIBRARY_NO_BROWSER="1")
     proc = subprocess.Popen(["sh", str(lib / "Open Library (network).sh")], cwd=lib, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     jane, pw = "jane.doe@example.com", "pw-" + "q" * 10
     try:
         base = f"http://127.0.0.1:{_find(lib, range(48865, 48885), proc)}"
@@ -183,13 +187,14 @@ def _ask_as(base, method, path, ua, host, body=None, cookie=None, accept=None):
         return e.code, e.read()
 
 
+@SH_ONLY
 def test_network_window_lets_in_only_the_signed_in(tmp_path):
     """From the router (a foreign host name): only the sign-in page until a sign-in; logged once."""
     lib = _library(tmp_path)
     (lib / "Jane Doe - A Quiet Harbour.epub").write_bytes(b"PK-book")
     env = dict(os.environ, LIBRARY_NO_BROWSER="1")
     proc = subprocess.Popen(["sh", str(lib / "Open Library (network).sh")], cwd=lib, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     host, book = "library.example.com", "/Jane%20Doe%20-%20A%20Quiet%20Harbour.epub"
     try:
         base = f"http://127.0.0.1:{_find(lib, range(48865, 48885), proc)}"
