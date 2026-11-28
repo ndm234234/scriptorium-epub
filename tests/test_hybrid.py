@@ -19,16 +19,21 @@ SENTENCES = ["Первая страница рассказывает о том, 
              "Третья страница подводит итог и завершает эту короткую тестовую книгу."]
 
 
-def make_pdf(path: Path, pages=SENTENCES, y=700, blank=(), drawn=()) -> Path:
+def make_pdf(path: Path, pages=SENTENCES, y=700, blank=(), drawn=(), scans=None) -> Path:
     """A tiny text PDF, one Helvetica line per page (latin transliteration is enough for the layer);
-    pages (0-based) in blank have nothing on them, in drawn only a thick line (a drawing, no text)."""
+    pages (0-based) in blank have nothing on them, in drawn only a thick line (a drawing, no text),
+    in scans {page: (width, height, grey bytes)} only that picture over the whole page."""
     objs = []
+    scans = scans or {}
 
     def add(o):
         objs.append(o)
         return len(objs)
 
     font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    images = {n: add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+                     b"/BitsPerComponent 8 /Length %d >>\nstream\n" % (w, h, len(px)) + px + b"\nendstream")
+              for n, (w, h, px) in scans.items()}
     contents = []
     for n, _ in enumerate(pages):
         data = f"BT /F1 12 Tf 72 {y} Td (Page {n + 1} text line for the layer) Tj ET".encode()
@@ -36,10 +41,13 @@ def make_pdf(path: Path, pages=SENTENCES, y=700, blank=(), drawn=()) -> Path:
             data = b""
         elif n in drawn:
             data = b"0 0 0 RG 12 w 100 100 m 500 700 l S"
+        elif n in scans:
+            data = b"q 612 0 0 792 0 0 cm /Im0 Do Q"
         contents.append(add(b"<< /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"))
     pages_id = len(objs) + len(pages) + 1
-    kids = [add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >>"
-                b" /Contents %d 0 R >>" % (pages_id, font, c)) for c in contents]
+    kids = [add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >>%s >>"
+                b" /Contents %d 0 R >>" % (pages_id, font, b" /XObject << /Im0 %d 0 R >>" % images[n]
+                                           if n in images else b"", c)) for n, c in enumerate(contents)]
     add(b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % k for k in kids), len(kids)))
     cat = add(b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
     out, offs = b"%PDF-1.4\n", []
@@ -351,6 +359,32 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(report["pages"]["4"]["source"], "empty")
         self.assertNotIn("4 (empty)", hy.to_check(report), "blank on purpose: nothing to check")
         self.assertIn("4/5 · empty page", "\n".join(self.lines))
+
+    def test_scanned_empty_page_is_not_given_to_marker(self):
+        """A scanned book's empty page is a white picture: Marker failed on it, and with it on the whole batch."""
+        white = (408, 528, bytes([255]) * 408 * 528)
+        pdf = make_pdf(self.dir / "scan.pdf", pages=SENTENCES + [""], scans={3: white})
+        fake = FakeEngine(blank={3})
+        with mock.patch(f"{__name__}.SENTENCES", SENTENCES + [""]):
+            self.convert(fake, pdf=pdf, keep_work=True)
+        self.assertNotIn(3, {p for _, ps in fake.calls for p in ps}, "the white scan is not read")
+        report = json.loads((self.work(pdf) / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["pages"]["4"]["source"], "empty")
+
+    def test_pale_print_is_not_taken_for_a_white_page(self):
+        """Small pale print looks white in the small picture page_is_blank draws; scanned pages are
+        checked sharper, so not a line of them is lost."""
+        w, h = 408, 528                                   # 1.5 points a dot over a letter page
+        px = bytearray([255]) * w * h
+        for row in range(40, h - 40, 12):                 # lines of "letters": every 4th dot dark
+            for col in range(40, w - 40, 4):
+                px[row * w + col] = 0
+        pdf = make_pdf(self.dir / "pale.pdf", pages=[""], scans={0: (w, h, bytes(px))})
+        tmp = Path(tempfile.mkdtemp(dir=self.dir))
+        self.assertTrue(hy.base.page_is_blank(pdf, 1, tmp), "the small picture can't tell (why scans need more)")
+        self.assertFalse(hy.base.page_is_white(pdf, 1, tmp))
+        white = make_pdf(self.dir / "white.pdf", pages=[""], scans={0: (w, h, bytes([255]) * w * h)})
+        self.assertTrue(hy.base.page_is_white(white, 1, tmp))
 
     def test_title_page_accurate_cannot_read_is_a_picture(self):
         """A title page set as a design (accurate reads too little, fast loses letters and the layout)

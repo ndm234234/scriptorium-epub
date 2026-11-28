@@ -315,21 +315,32 @@ def render_page(pdf: Path, number: int, out: Path, height: int) -> Path | None:
     return path if res.returncode == 0 and path.is_file() else None
 
 
-def page_is_blank(pdf: Path, number: int, tmp: Path) -> bool:
-    """Nothing is printed on the page: its small grey picture is white (a drawing made of lines
-    has no text and no pictures, but is not blank)."""
-    out = tmp / f"blank{number}"
-    res = run(["pdftoppm", "-gray", "-r", "12", "-f", str(number), "-l", str(number), "-singlefile",
+def _grey_pixels(pdf: Path, number: int, tmp: Path, dpi: int) -> bytes | None:
+    out = tmp / f"blank{number}-{dpi}"
+    res = run(["pdftoppm", "-gray", "-r", str(dpi), "-f", str(number), "-l", str(number), "-singlefile",
                str(pdf), str(out)])
     path = out.with_suffix(".pgm")
     if res.returncode != 0 or not path.is_file():
-        return False
+        return None
     data = path.read_bytes()
+    path.unlink()
     m = re.match(rb"P5\s+(\d+)\s+(\d+)\s+(\d+)\s", data)
-    if not m:
-        return False
-    pixels = data[m.end():]
-    return bool(pixels) and sum(1 for p in pixels if p < 230) <= 0.002 * len(pixels)
+    return data[m.end():] if m and data[m.end():] else None
+
+
+def page_is_blank(pdf: Path, number: int, tmp: Path) -> bool:
+    """Nothing is printed on the page: its small grey picture is white (a drawing made of lines
+    has no text and no pictures, but is not blank)."""
+    pixels = _grey_pixels(pdf, number, tmp, 12)
+    return pixels is not None and sum(1 for p in pixels if p < 230) <= 0.002 * len(pixels)
+
+
+def page_is_white(pdf: Path, number: int, tmp: Path) -> bool:
+    """A page with pictures that are white (a scanned empty page): drawn sharp enough for every
+    letter of a pale scan to be dark, and with hardly a dark dot. page_is_blank looks at too small
+    a picture for that: a page of pale small print can be as light as a white one there."""
+    pixels = _grey_pixels(pdf, number, tmp, 72)
+    return pixels is not None and sum(1 for p in pixels if p < 160) <= 0.00002 * len(pixels)
 
 
 def read_info(pdf: Path) -> dict[str, str]:

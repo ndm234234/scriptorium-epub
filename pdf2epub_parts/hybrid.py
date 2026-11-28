@@ -482,10 +482,12 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
     with tempfile.TemporaryDirectory(prefix="pdf2epub-") as tmp_name:
         tmp = Path(tmp_name)
         pages = base.read_text(pdf, tmp)
-        # Marker fails on a blank page, and one in a batch costs the whole batch: blank pages are not read
+        # Marker fails on a blank page, and one in a batch costs the whole batch: blank pages are not read.
+        # A page with pictures is blank only when they are white too (a scanned empty page).
         pictured = base.read_images(pdf)
-        blank_pages = {p.number for p in pages if not p.lines and not pictured.get(p.number)
-                       and (not only or p.number in only) and base.page_is_blank(pdf, p.number, tmp)}
+        blank_pages = {p.number for p in pages if not p.lines and (not only or p.number in only)
+                       and (base.page_is_white if pictured.get(p.number) else base.page_is_blank)(
+                           pdf, p.number, tmp)}
     if not pages:
         raise RuntimeError("no pages found")
     sizes = base.Counter()
