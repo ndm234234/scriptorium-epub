@@ -31,18 +31,21 @@ def _library(tmp_path):
 
 def _find(lib, ports, proc):
     deadline = time.time() + 20
+    last = None
     while time.time() < deadline:
         assert proc.poll() is None, "server exited early"
         for p in ports:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{p}/__library_root", timeout=2) as r:
                     # resolved on both sides: on macOS the temp folder /var/... is /private/var/...
-                    if Path(r.read().decode()).resolve() == lib.resolve():
+                    got = r.read().decode()
+                    if Path(got).resolve() == lib.resolve():
                         return p
-            except Exception:
-                pass
+                    last = f"port {p} serves {got!r}, not {str(lib)!r}"
+            except Exception as e:
+                last = f"port {p}: {e!r}"
         time.sleep(0.2)
-    raise AssertionError("server did not come up")
+    raise AssertionError(f"server did not come up (last: {last})")
 
 
 def _free_port():
