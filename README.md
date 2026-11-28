@@ -1,5 +1,10 @@
 # Scriptorium EPUB
 
+[![tests](https://github.com/ndm234234/scriptorium-epub/actions/workflows/tests.yml/badge.svg)](https://github.com/ndm234234/scriptorium-epub/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/ndm234234/scriptorium-epub)](https://github.com/ndm234234/scriptorium-epub/releases/latest)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+[![license](https://img.shields.io/github/license/ndm234234/scriptorium-epub)](LICENSE)
+
 A home scriptorium for e-books: small Python scripts that turn PDFs into EPUB and keep an EPUB
 collection in order.
 

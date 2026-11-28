@@ -36,7 +36,8 @@ def _find(lib, ports, proc):
         for p in ports:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{p}/__library_root", timeout=2) as r:
-                    if r.read().decode() == str(lib):
+                    # resolved on both sides: on macOS the temp folder /var/... is /private/var/...
+                    if Path(r.read().decode()).resolve() == lib.resolve():
                         return p
             except Exception:
                 pass
