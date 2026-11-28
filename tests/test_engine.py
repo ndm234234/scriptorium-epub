@@ -17,12 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pdf2epub_parts.engine as eng  # noqa: E402
 
 
-def fake_tarball() -> bytes:
-    """A llama.cpp-like archive with a llama-server inside."""
+def fake_tarball(name: str = "llama-b12681/llama-server") -> bytes:
+    """A llama.cpp-like archive with a llama-server (or another file) inside."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         data = b"#!/bin/sh\necho llama\n"
-        info = tarfile.TarInfo("llama-b12681/llama-server")
+        info = tarfile.TarInfo(name)
         info.size, info.mode = len(data), 0o755
         tf.addfile(info, io.BytesIO(data))
     return buf.getvalue()
@@ -31,8 +31,9 @@ def fake_tarball() -> bytes:
 class FakeRunner:
     """Records commands and creates the files a real install would leave behind."""
 
-    def __init__(self, root: Path, fail_on: str | None = None):
-        self.root, self.fail_on, self.calls = root, fail_on, []
+    def __init__(self, root: Path, fail_on: str | None = None, devices: bytes = b"CUDA0: NVIDIA card",
+                 missing: str | None = None):
+        self.root, self.fail_on, self.calls, self.devices, self.missing = root, fail_on, [], devices, missing
 
     def __call__(self, args, **kw):
         args = [str(a) for a in args]
@@ -49,17 +50,29 @@ class FakeRunner:
             (self.root / "venv/bin/python").write_text("")
         if "marker-pdf==" in joined:
             (self.root / "venv/bin/marker_single").write_text("")
+        if "--version" in args:
+            if self.missing and self.missing[0] in args[0]:
+                return subprocess.CompletedProcess(args, 127, b"", (
+                    f"{args[0]}: error while loading shared libraries: {self.missing[1]}: "
+                    "cannot open shared object file: No such file or directory").encode())
+            return subprocess.CompletedProcess(args, 0, b"version: 12681", b"")
+        if "--list-devices" in args:
+            return subprocess.CompletedProcess(args, 0, self.devices, b"")
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
 
 class FakeFetch:
-    def __init__(self, data: bytes):
-        self.data, self.urls = data, []
+    def __init__(self, data: bytes, by_url: dict[str, bytes] | None = None):
+        self.data, self.by_url, self.urls = data, by_url or {}, []
 
     def __call__(self, url, filename):
         self.urls.append(url)
-        Path(filename).write_bytes(self.data)
+        Path(filename).write_bytes(self.by_url.get(url, self.data))
         return filename, None
+
+
+GTX_1050_TI = eng.Gpu("NVIDIA GeForce GTX 1050 Ti", (6, 1), (12, 8), 4096)
+RTX_3060 = eng.Gpu("NVIDIA GeForce RTX 3060", (8, 6), (13, 0), 12288)
 
 
 class EngineInstallTest(unittest.TestCase):
@@ -67,16 +80,30 @@ class EngineInstallTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "engine"
         self.tar = fake_tarball()
-        patcher = mock.patch.object(eng, "LLAMA_SHA256", hashlib.sha256(self.tar).hexdigest())
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("LLAMA_SHA256", hashlib.sha256(self.tar).hexdigest()),
+                            ("FONT_FILE", Path(self.tmp.name) / "cache" / "fonts" / "font.ttf"),
+                            ("FONT_SHA256", hashlib.sha256(self.tar).hexdigest())):
+            patcher = mock.patch.object(eng, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
         self.log = []
 
-    def install(self, runner=None, fetch=None):
+    def install(self, runner=None, fetch=None, gpu=None):
         runner = runner or FakeRunner(self.root)
-        fetch = fetch or FakeFetch(self.tar)
-        return eng.ensure_engine(self.log.append, root=self.root, runner=runner, fetch=fetch), runner, fetch
+        fetch = fetch or self.fetch()
+        return eng.ensure_engine(self.log.append, root=self.root, runner=runner, fetch=fetch,
+                                 detect=lambda: gpu), runner, fetch
+
+    def fetch(self) -> FakeFetch:
+        """The CPU llama.cpp, and the CUDA one in two archives (the program, the CUDA libraries)."""
+        cuda = [fake_tarball(), fake_tarball("cudart-llama-b12681-bin-ubuntu-cuda-12.8-x64/libcudart.so.12")]
+        urls = [url for url, _ in eng.LLAMA_CUDA]
+        patcher = mock.patch.object(eng, "LLAMA_CUDA", tuple(
+            (url, hashlib.sha256(data).hexdigest()) for url, data in zip(urls, cuda)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return FakeFetch(self.tar, dict(zip(urls, cuda)))
 
     def test_find_engine_none_without_complete_marker(self):
         self.assertIsNone(eng.find_engine(self.root))
@@ -104,7 +131,7 @@ class EngineInstallTest(unittest.TestCase):
         runner, fetch = FakeRunner(self.root), FakeFetch(self.tar)
         engine, _, _ = self.install(runner, fetch)
         self.assertIsNotNone(engine)
-        self.assertEqual(runner.calls, [])
+        self.assertEqual([a for a, _ in runner.calls if "--version" not in a], [])
         self.assertEqual(fetch.urls, [])
 
     def test_installed_engine_gets_formulas(self):
@@ -162,6 +189,139 @@ class EngineInstallTest(unittest.TestCase):
         self.assertFalse(any("-m venv" in c for c in joined), "bootstrap must not repeat")
         self.assertFalse(any("torch==" in c for c in joined), "torch must not repeat")
         self.assertTrue(any("marker-pdf==" in c for c in joined))
+
+    # ---------------------------------------------------------------- the graphics card
+
+    def test_no_card_installs_nothing_for_it(self):
+        engine, runner, fetch = self.install()
+        self.assertIsNone(engine.gpu)
+        self.assertFalse(any("cuda" in url for url in fetch.urls))
+        self.assertFalse(any("--list-devices" in a for a, _ in runner.calls))
+        self.assertIn("runs on the processor: no NVIDIA graphics card", "\n".join(self.log))
+
+    def test_gtx_1050_ti_reads_on_the_card(self):
+        """llama.cpp for CUDA 12.8 runs on a Pascal card; PyTorch 2.15 (CUDA 13) does not."""
+        engine, runner, fetch = self.install(gpu=GTX_1050_TI)
+        self.assertEqual(engine.gpu, GTX_1050_TI.name)
+        self.assertEqual(engine.llama_server.parent.parent, self.root / "llama-cuda")
+        self.assertTrue((engine.llama_server.parent / "libcudart.so.12").is_file(),
+                        "the CUDA libraries lie next to llama-server, where it looks for them")
+        self.assertEqual(sum("cuda-12.8" in url for url in fetch.urls), 2)
+        self.assertFalse(any("--reinstall-package" in a for a, _ in runner.calls), "PyTorch stays on the CPU")
+        self.assertIn("graphics card: NVIDIA GeForce GTX 1050 Ti", "\n".join(self.log))
+        runner2, fetch2 = FakeRunner(self.root), FakeFetch(self.tar)
+        again, _, _ = self.install(runner2, fetch2, gpu=GTX_1050_TI)
+        self.assertEqual(again, engine)
+        self.assertEqual(([a for a, _ in runner2.calls if "--version" not in a], fetch2.urls), ([], []),
+                         "installed once")
+
+    def test_card_gone_reads_on_the_processor(self):
+        """The same engine folder in a virtual machine (no card): the CPU llama.cpp."""
+        self.install(gpu=GTX_1050_TI)
+        engine, _, _ = self.install(gpu=None)
+        self.assertIsNone(engine.gpu)
+        self.assertEqual(engine.llama_server.parent.parent, self.root / "llama")
+
+    def test_old_driver_asks_for_a_new_one(self):
+        old = eng.Gpu(GTX_1050_TI.name, (6, 1), (12, 6), 4096)
+        engine, _, fetch = self.install(gpu=old)
+        self.assertIsNone(engine.gpu)
+        self.assertFalse(any("cuda" in url for url in fetch.urls))
+        self.assertIn("570", "\n".join(self.log))
+
+    def test_card_llama_cannot_use_is_left_until_the_driver_changes(self):
+        engine, _, _ = self.install(runner=FakeRunner(self.root, devices=b"no usable devices"), gpu=GTX_1050_TI)
+        self.assertIsNone(engine.gpu, "books are read on the processor")
+        self.assertFalse((self.root / "llama-cuda").exists())
+        self.assertIn("does not see the card", "\n".join(self.log))
+        self.assertIn("runs on the processor: NVIDIA GeForce GTX 1050 Ti could not be used", "\n".join(self.log))
+        fetch = FakeFetch(self.tar)
+        self.install(fetch=fetch, gpu=GTX_1050_TI)
+        self.assertEqual(fetch.urls, [], "not tried again with the same driver")
+        newer = eng.Gpu(GTX_1050_TI.name, (6, 1), (13, 0), 4096)
+        engine, _, _ = self.install(gpu=newer)
+        self.assertEqual(engine.gpu, newer.name, "tried again after a driver update")
+
+    def test_rtx_gets_pytorch_for_the_card(self):
+        engine, runner, _ = self.install(gpu=RTX_3060)
+        self.assertEqual(engine.gpu, RTX_3060.name)
+        cuda = [a for a, _ in runner.calls if "--reinstall-package" in a]
+        self.assertEqual(len(cuda), 1)
+        self.assertNotIn("--index-url", cuda[0], "PyTorch from PyPI is the CUDA build")
+        self.assertEqual((self.root / ".step-torch-cuda").read_text(), "ok")
+
+    def test_pytorch_that_cannot_use_the_card_goes_back_to_cpu(self):
+        engine, runner, _ = self.install(runner=FakeRunner(self.root, fail_on="device='cuda'"), gpu=RTX_3060)
+        self.assertEqual(engine.gpu, RTX_3060.name, "llama.cpp still reads on the card")
+        back = [a for a, _ in runner.calls if "--reinstall-package" in a][-1]
+        self.assertIn(eng.TORCH_INDEX, back)
+        self.assertEqual((self.root / ".step-torch-cuda").read_text(), "failed driver 13.0")
+
+    def test_font_is_downloaded_beforehand(self):
+        """Marker gives the font server 15 s; in WSL2 that failed every page."""
+        _, _, fetch = self.install()
+        self.assertIn(eng.FONT_URL, fetch.urls)
+        self.assertTrue(eng.FONT_FILE.is_file())
+        fetch2 = FakeFetch(self.tar)
+        self.install(fetch=fetch2)
+        self.assertNotIn(eng.FONT_URL, fetch2.urls, "once")
+
+    def test_font_that_cannot_be_downloaded_does_not_stop_the_engine(self):
+        def fetch(url, filename):
+            if url == eng.FONT_URL:
+                raise OSError("Read timed out")
+            return self.fetch()(url, filename)
+        engine, _, _ = self.install(fetch=fetch)
+        self.assertIsNotNone(engine)
+        self.assertIn("Marker will try itself", "\n".join(self.log))
+        self.assertFalse(eng.FONT_FILE.exists())
+
+    def test_missing_library_stops_recognition_with_a_hint(self):
+        """A fresh WSL2 Ubuntu has no libgomp1: llama.cpp can't start, so Marker would fail on every page."""
+        engine, _, _ = self.install(runner=FakeRunner(self.root, missing=("/llama/", "libgomp.so.1")))
+        self.assertIsNone(engine, "quick mode instead of failing on every page")
+        self.assertIn("sudo apt install libgomp1", "\n".join(self.log))
+        engine, _, _ = self.install()
+        self.assertIsNotNone(engine, "works once the package is installed")
+
+    def test_missing_library_for_the_card_is_not_the_drivers_fault(self):
+        runner = FakeRunner(self.root, missing=("/llama-cuda/", "libgomp.so.1"))
+        engine, _, fetch = self.install(runner=runner, gpu=GTX_1050_TI)
+        self.assertIsNone(engine.gpu)
+        log = "\n".join(self.log)
+        self.assertIn("sudo apt install libgomp1", log)
+        self.assertNotIn("driver update", log)
+        self.assertFalse((self.root / ".step-llama-cuda").exists(), "tried again next time")
+        fetch2 = FakeFetch(self.tar)
+        engine, _, _ = self.install(fetch=fetch2, gpu=GTX_1050_TI)
+        self.assertEqual(engine.gpu, GTX_1050_TI.name)
+        self.assertEqual(fetch2.urls, [], "not downloaded again, only checked")
+
+
+class DetectGpuTest(unittest.TestCase):
+    HEADER = "| NVIDIA-SMI 560.35.02   Driver Version: 560.94   CUDA Version: 12.6 |\n"
+
+    def runner(self, table, header=HEADER, code=0):
+        def run(args, **kw):
+            if args[0] != "nvidia-smi":
+                raise AssertionError(args)
+            return subprocess.CompletedProcess(args, code, table if len(args) > 1 else header, "")
+        return run
+
+    def test_gtx_1050_ti_in_wsl(self):
+        gpu = eng.detect_gpu(self.runner("NVIDIA GeForce GTX 1050 Ti, 6.1, 4096\n"))
+        self.assertEqual(gpu, eng.Gpu("NVIDIA GeForce GTX 1050 Ti", (6, 1), (12, 6), 4096))
+
+    def test_no_nvidia_smi(self):
+        def missing(args, **kw):
+            raise FileNotFoundError(args[0])
+        self.assertIsNone(eng.detect_gpu(missing))
+
+    def test_driver_not_loaded(self):
+        self.assertIsNone(eng.detect_gpu(self.runner("", code=9)))
+
+    def test_unexpected_answer(self):
+        self.assertIsNone(eng.detect_gpu(self.runner("[N/A]\n")))
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -236,6 +396,7 @@ class MarkerRunTest(unittest.TestCase):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--output_format") + 1], "html")
         self.assertEqual(env["LLAMA_CPP_BINARY"], str(self.engine.llama_server))
+        self.assertEqual(env["SURYA_INFERENCE_BACKEND"], "llamacpp", "not vLLM in Docker on an NVIDIA card")
         self.assertEqual(set(pages), {4, 5})
         img = re.search(r'src="([^"]+)"', pages[5]).group(1)
         self.assertTrue(Path(img).is_file(), img)

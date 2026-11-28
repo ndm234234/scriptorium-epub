@@ -37,26 +37,101 @@ LLAMA_URL = (f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RE
              f"llama-{LLAMA_RELEASE}-bin-ubuntu-x64.tar.gz")
 LLAMA_SHA256 = "61f04060b691efc99708ff9ca59564a24de3073543f35b1c084e1b8cb73e6da0"
 
+# The same llama.cpp built for NVIDIA cards (CUDA 12.8), and the CUDA libraries it needs.
+# It carries code for every card from the GTX 900 series on (older ones as PTX that the
+# driver compiles on first use, which needs a driver that knows CUDA 12.8: 570 or newer).
+_LLAMA_BASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE}/"
+LLAMA_CUDA = (
+    (_LLAMA_BASE + f"llama-{LLAMA_RELEASE}-bin-ubuntu-cuda-12.8-x64.tar.gz",
+     "371ccfd65fce0679c636bf92a506c7cbbabd6b7e73434d06ddd97070991b7aae"),
+    (_LLAMA_BASE + f"cudart-llama-{LLAMA_RELEASE}-bin-ubuntu-cuda-12.8-x64.tar.gz",
+     "24306aba41f8aa4e15456b4c2c977ec5a88b9d3be2e249defa9a70c020705de2"),
+)
+# Marker downloads this font on its first run and gives the server only 15 s: on a slow line
+# (seen in WSL2) every page failed with "Read timed out". So the engine fetches it beforehand.
+FONT_URL = "https://models.datalab.to/artifacts/GoNotoCurrent-Regular.ttf"
+FONT_SHA256 = "882afbab965608c2d2bc627fd8016b962aa5a6be2d358f9de24a7b5967c5632e"
+FONT_FILE = (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+             / "datalab" / "marker" / "fonts" / "GoNotoCurrent-Regular.ttf")
+LLAMA_CUDA_NEEDS = (12, 8)       # CUDA version the driver must support
+TORCH_CUDA_NEEDS = (13, 0)       # PyTorch 2.15 from PyPI is built for CUDA 13
+TORCH_CUDA_CARDS = (7, 5)        # ... which supports cards from the RTX 20 series on
+
+
+@dataclass(frozen=True)
+class Gpu:
+    """An NVIDIA card as nvidia-smi reports it."""
+    name: str
+    compute: tuple[int, int]     # compute capability: 6.1 for a GTX 1050 Ti, 8.6 for an RTX 3060
+    cuda: tuple[int, int]        # the newest CUDA the driver supports
+    memory_mb: int
+
+
+def _version(text: str) -> tuple[int, int] | None:
+    m = re.fullmatch(r"\s*(\d+)\.(\d+)\s*", text)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def detect_gpu(runner=subprocess.run) -> Gpu | None:
+    """The first NVIDIA card, or None when there is none (or no driver, as in a virtual machine).
+
+    Works the same in WSL2, where the Windows driver provides nvidia-smi."""
+    def ask(args):
+        try:
+            res = runner(["nvidia-smi", *args], capture_output=True, text=True, check=False, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return res.stdout if res.returncode == 0 else None
+
+    table = ask(["--query-gpu=name,compute_cap,memory.total", "--format=csv,noheader,nounits"])
+    header = ask([])
+    if not table or not header:
+        return None
+    parts = [p.strip() for p in table.strip().splitlines()[0].split(",")]
+    cuda = re.search(r"CUDA Version:\s*(\d+\.\d+)", header)
+    if len(parts) != 3 or cuda is None or _version(parts[1]) is None or not parts[2].isdigit():
+        return None
+    return Gpu(parts[0], _version(parts[1]), _version(cuda.group(1)), int(parts[2]))
+
 
 @dataclass(frozen=True)
 class Engine:
     python: Path
     marker_single: Path
     llama_server: Path
+    gpu: str | None = None       # the card llama.cpp reads on; None: the processor
 
 
-def _paths(root: Path) -> Engine | None:
-    server = next((p for p in sorted((root / "llama").glob("**/llama-server")) if p.is_file()), None)
+def _server(folder: Path) -> Path | None:
+    return next((p for p in sorted(folder.glob("**/llama-server")) if p.is_file()), None)
+
+
+def _stamp(root: Path, name: str) -> str | None:
+    try:
+        return (root / f".step-{name}").read_text().strip()
+    except OSError:
+        return None
+
+
+def _paths(root: Path, gpu: Gpu | None = None) -> Engine | None:
+    server = _server(root / "llama")
     if server is None:
         return None
-    return Engine(root / "venv" / "bin" / "python", root / "venv" / "bin" / "marker_single", server)
+    python, marker = root / "venv" / "bin" / "python", root / "venv" / "bin" / "marker_single"
+    if gpu is not None and _stamp(root, "llama-cuda") == "ok":
+        cuda_server = _server(root / "llama-cuda")
+        if cuda_server is not None:
+            return Engine(python, marker, cuda_server, gpu.name)
+    return Engine(python, marker, server)
 
 
-def find_engine(root: Path = ENGINE_DIR) -> Engine | None:
-    """The installed engine, or None when it is missing or not fully installed."""
+def find_engine(root: Path = ENGINE_DIR, gpu: Gpu | None = None) -> Engine | None:
+    """The installed engine, or None when it is missing or not fully installed.
+
+    With a card, llama.cpp is the CUDA one when it is installed and works."""
     if not (root / ".complete").exists():
         return None
-    engine = _paths(root)
+    engine = _paths(root, gpu)
     if engine is None or not all(p.exists() for p in (engine.python, engine.marker_single, engine.llama_server)):
         return None
     return engine
@@ -66,12 +141,37 @@ class _StepFailed(Exception):
     pass
 
 
+class _MissingLibrary(Exception):
+    """A system library llama.cpp needs is not installed (a fresh WSL2 Ubuntu has no libgomp1)."""
+
+
+_PACKAGES = {"libgomp.so.1": "libgomp1"}      # library -> the Debian/Ubuntu package with it
+
+
+def missing_library(server: Path, runner=subprocess.run) -> str | None:
+    """The system library llama-server can't start without, or None when it starts."""
+    try:
+        res = runner([str(server), "--version"], capture_output=True, check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(rb"error while loading shared libraries: ([^:\s]+)", (res.stdout or b"") + (res.stderr or b""))
+    return m.group(1).decode(errors="replace") if m else None
+
+
+def install_hint(library: str) -> str:
+    package = _PACKAGES.get(library)
+    return f"run `sudo apt install {package}`" if package else f"install the system package with {library}"
+
+
 def ensure_engine(log: Callable[[str], None], root: Path = ENGINE_DIR,
-                  runner=subprocess.run, fetch=urllib.request.urlretrieve) -> Engine | None:
+                  runner=subprocess.run, fetch=urllib.request.urlretrieve,
+                  detect: Callable[[], Gpu | None] = detect_gpu) -> Engine | None:
     """Install the engine if needed (one time, ~3 GB) and return it; None if that fails.
 
     Every finished step leaves a stamp, so an interrupted or failed install continues
-    where it stopped the next time.
+    where it stopped the next time. With an NVIDIA card, llama.cpp (and, on cards from the
+    RTX 20 series on, PyTorch) is also installed for it; when that fails, books are read
+    on the processor as before.
     """
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64"):
         log(f"   The recognition engine works on Linux (x86-64) only for now, not on "
@@ -87,20 +187,139 @@ def ensure_engine(log: Callable[[str], None], root: Path = ENGINE_DIR,
             tail = (res.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
             raise _StepFailed(" ".join(tail) or f"exit code {res.returncode}")
 
-    def get_llama():
+    def unpack(url: str, sha256: str, target: Path) -> None:
         part = root / "llama.tar.gz.part"
-        fetch(LLAMA_URL, str(part))
-        digest = hashlib.sha256(part.read_bytes()).hexdigest()
-        if digest != LLAMA_SHA256:
+        fetch(url, str(part))
+        h = hashlib.sha256()
+        with open(part, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != sha256:
             part.unlink(missing_ok=True)
-            raise _StepFailed(f"llama.cpp download has a wrong checksum ({digest[:12]}…)")
-        target = root / "llama"
-        shutil.rmtree(target, ignore_errors=True)
+            raise _StepFailed(f"llama.cpp download has a wrong checksum ({h.hexdigest()[:12]}…)")
         with tarfile.open(part) as tf:
             tf.extractall(target, filter="data")
         part.unlink()
+
+    def get_llama():
+        target = root / "llama"
+        shutil.rmtree(target, ignore_errors=True)
+        unpack(LLAMA_URL, LLAMA_SHA256, target)
         if _paths(root) is None:
             raise _StepFailed("llama-server not found in the llama.cpp archive")
+
+    def get_llama_cuda():
+        target = root / "llama-cuda"
+        if not (target / ".unpacked").exists():          # downloaded once, checked on every try
+            shutil.rmtree(target, ignore_errors=True)
+            for url, sha256 in LLAMA_CUDA:
+                unpack(url, sha256, target)
+            server = _server(target)
+            if server is None:
+                raise _StepFailed("llama-server not found in the llama.cpp archive")
+            # the CUDA libraries come in a folder of their own; llama-server looks next to itself
+            for lib in target.glob("*/*.so*"):
+                if lib.parent != server.parent:
+                    shutil.move(str(lib), server.parent / lib.name)
+            (target / ".unpacked").write_text("")
+        server = _server(target)
+        if (lib := missing_library(server, runner)) is not None:
+            raise _MissingLibrary(lib)
+        try:
+            res = runner([str(server), "--list-devices"], capture_output=True, check=False, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise _StepFailed("llama.cpp did not answer") from None
+        seen = (res.stdout or b"") + (res.stderr or b"")
+        if b"CUDA0" not in seen:
+            tail = seen.decode(errors="replace").strip().splitlines()[-2:]
+            raise _StepFailed(f"llama.cpp does not see the card ({' '.join(tail) or res.returncode})")
+
+    def torch_cuda():
+        run([uv, "pip", "install", "-q", "--python", python, "--reinstall-package", "torch", TORCH])
+        try:
+            run([python, "-c", "import torch; print(torch.ones(2, device='cuda').sum().item())"])
+        except _StepFailed:
+            run([uv, "pip", "install", "-q", "--python", python, "--reinstall-package", "torch",
+                 TORCH, "--index-url", TORCH_INDEX])
+            raise
+
+    def add_gpu(gpu: Gpu | None) -> None:
+        """llama.cpp (and PyTorch) for the card. A step that failed is tried again only with
+        another driver, so a card that can't be used costs nothing on the next runs; a missing
+        system library is not the card's fault, so then it is tried again every time."""
+        if gpu is None:
+            return
+        driver = f"{gpu.cuda[0]}.{gpu.cuda[1]}"
+        if gpu.cuda < LLAMA_CUDA_NEEDS:
+            log(f"   🎮 {gpu.name}: its driver knows CUDA {driver}, recognition on the card needs "
+                f"{LLAMA_CUDA_NEEDS[0]}.{LLAMA_CUDA_NEEDS[1]} (an NVIDIA driver 570 or newer): "
+                "reading on the processor")
+            return
+        wanted = [("llama-cuda", "llama.cpp for the graphics card (~800 MB)", get_llama_cuda)]
+        if gpu.compute >= TORCH_CUDA_CARDS and gpu.cuda >= TORCH_CUDA_NEEDS:
+            wanted.append(("torch-cuda", "PyTorch for the graphics card (~3 GB)", torch_cuda))
+        for name, what, action in wanted:
+            if _stamp(root, name) in ("ok", f"failed driver {driver}"):
+                continue
+            log(f"   • {what} …")
+            try:
+                action()
+            except _MissingLibrary as e:
+                log(f"⚠️  The {what} can't start, {e} is missing: {install_hint(str(e))}, "
+                    "then start again. Reading on the processor this time")
+                continue
+            except (_StepFailed, OSError, tarfile.TarError) as e:
+                log(f"⚠️  Could not set up {what} ({e}): reading on the processor")
+                (root / f".step-{name}").write_text(f"failed driver {driver}")
+                if name == "llama-cuda":
+                    shutil.rmtree(root / "llama-cuda", ignore_errors=True)
+                continue
+            (root / f".step-{name}").write_text("ok")
+
+    def get_font() -> None:
+        if FONT_FILE.is_file():
+            return
+        log("   • a font for Marker (15 MB) …")
+        FONT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        part = FONT_FILE.with_name(FONT_FILE.name + ".part")
+        error = None
+        for _ in range(3):
+            try:
+                fetch(FONT_URL, str(part))
+                if hashlib.sha256(part.read_bytes()).hexdigest() == FONT_SHA256:
+                    os.replace(part, FONT_FILE)
+                    return
+                error = "a wrong checksum"
+            except OSError as e:
+                error = e
+        part.unlink(missing_ok=True)
+        log(f"⚠️  Could not download the font for Marker ({error}): Marker will try itself")
+
+    def ready(gpu: Gpu | None) -> Engine | None:
+        add_extras()
+        get_font()
+        engine = find_engine(root)
+        if engine is None:
+            return None
+        if (lib := missing_library(engine.llama_server, runner)) is not None:
+            log(f"❌ The recognition engine can't start, {lib} is missing: {install_hint(lib)}, "
+                "then start again")
+            return None
+        add_gpu(gpu)
+        engine = find_engine(root, gpu)
+        if engine is None:
+            return None
+        if engine.gpu:
+            log(f"🎮 Recognition runs on the graphics card: {engine.gpu} ({gpu.memory_mb} MB)")
+        elif gpu is None:
+            log("💻 Recognition runs on the processor: no NVIDIA graphics card is seen "
+                "(nvidia-smi is missing or does not answer; a virtual machine has none)")
+        elif (_stamp(root, "llama-cuda") or "").startswith("failed driver"):
+            log(f"💻 Recognition runs on the processor: {gpu.name} could not be used with this "
+                "driver, it is tried again after a driver update")
+        elif gpu.cuda >= LLAMA_CUDA_NEEDS:
+            log(f"💻 Recognition runs on the processor this time, not on {gpu.name} (see above)")
+        return engine
 
     steps = [
         ("bootstrap", "a helper for installing Python", lambda: (
@@ -131,10 +350,9 @@ def ensure_engine(log: Callable[[str], None], root: Path = ENGINE_DIR,
                 continue
             (root / f".step-{name}").write_text("")
 
-    engine = find_engine(root)
-    if engine is not None:
-        add_extras()
-        return engine
+    gpu = detect()
+    if find_engine(root) is not None:
+        return ready(gpu)
     root.mkdir(parents=True, exist_ok=True)
     todo = [s for s in steps if not (root / f".step-{s[0]}").exists()]
     if todo:
@@ -155,8 +373,7 @@ def ensure_engine(log: Callable[[str], None], root: Path = ENGINE_DIR,
         log("❌ The engine is incomplete after installing")
         return None
     (root / ".complete").write_text("")
-    add_extras()
-    return find_engine(root)
+    return ready(gpu)
 
 
 _TO_MATHML = """\
@@ -234,6 +451,8 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
                 "--paginate_output", "--output_format", "html",
                 "--page_range", ",".join(str(p) for p in pages), "--output_dir", tmp / "out"]
         env = dict(os.environ, LLAMA_CPP_BINARY=str(engine.llama_server))
+        # Surya picks vLLM (a Docker image) by itself when it sees an NVIDIA card
+        env.setdefault("SURYA_INFERENCE_BACKEND", "llamacpp")
         try:
             res = runner([str(a) for a in args], env=env, capture_output=True, check=False,
                          timeout=TIMEOUT_START + TIMEOUT_PAGE * len(pages))

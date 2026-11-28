@@ -73,7 +73,8 @@ Then open `Out/index.html` in a browser.
   [poppler-windows](https://github.com/oschwartz10612/poppler-windows/releases) with its
   `Library/bin` folder added to `PATH`
 - For the recognition in `pdf2epub.py` (its default mode): **Linux** (x86-64) and Python's
-  `venv` module — on Debian/Ubuntu `sudo apt install python3-venv`. Everything else
+  `venv` module, and the OpenMP library — on Debian/Ubuntu `sudo apt install python3-venv libgomp1`
+  (a fresh WSL2 Ubuntu lacks both). Everything else
   (Marker, its own Python, the models) the script installs by itself on the first run.
 
 Works on Linux, macOS and Windows; the recognition in `pdf2epub.py` is Linux-only for now
@@ -82,7 +83,7 @@ Works on Linux, macOS and Windows; the recognition in `pdf2epub.py` is Linux-onl
 ### On a new Linux machine
 
 ```bash
-sudo apt install python3 python3-venv poppler-utils
+sudo apt install python3 python3-venv libgomp1 poppler-utils
 git clone https://github.com/ndm234234/scriptorium-epub.git
 cd scriptorium-epub
 mkdir Pdf                     # put your .pdf files here
@@ -621,8 +622,8 @@ Every page is read from its picture, the way a person reads it, by
    Python 3.12 and Marker go to `~/.local/share/pdf2epub/`, the models to
    `~/.cache/huggingface/`. Nothing is installed system-wide.
 2. Each book is read twice: a fast pass over the whole book (minutes), then a careful pass
-   page by page (about **a minute a page** on a CPU, no graphics card is used — a 230-page
-   book takes about 4 hours).
+   page by page (about **a minute a page** on a CPU — a 230-page book takes about 4 hours;
+   faster with an NVIDIA graphics card, see below).
    The careful reading is checked word by word against the fast one and the PDF's own text
    layer: foreign or misread words are outvoted, and lines, list items or paragraphs that
    the careful pass dropped are put back in place.
@@ -668,6 +669,16 @@ and the fast reading loses letters and the layout. A page like that among the fi
 the book as a picture of the page; the first page is the cover already. Pages Marker failed
 on keep their fast text. The summary's `check:` list leaves out such pages, blank pages and
 the cover.
+
+**On an NVIDIA graphics card.** When `nvidia-smi` sees a card, the engine also installs
+llama.cpp built for it (~800 MB, once), and Surya's text recognition, the slowest part, runs on
+the card. On cards from the RTX 20 series on, PyTorch (page layout) is moved to the card too;
+older cards (GTX 900/10 series) keep it on the processor. It needs an NVIDIA driver 570 or newer
+(the script says so when the driver is older). The same models read the pages in the same way and
+the book is checked word by word as always; the card only counts faster (in rounding it may
+differ from the processor in a rare word, either way). A virtual machine (VMware, VirtualBox) gets no card: there, use Linux on the computer itself
+or WSL2 on Windows (`wsl --install`; the Windows NVIDIA driver gives WSL2 the card). When the card
+can't be used, books are read on the processor, and the card is tried again after a driver update.
 
 If the engine can't be installed (no internet on the first run, unsupported system), the
 script says so and uses quick mode. To remove the engine:
