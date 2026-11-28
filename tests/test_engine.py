@@ -213,13 +213,13 @@ class MarkerRunTest(unittest.TestCase):
                 stem = Path(args[1]).stem                    # Marker names its output after the PDF
                 out = Path(args[args.index("--output_dir") + 1]) / stem
                 out.mkdir(parents=True, exist_ok=True)
-                (out / (stem + ".html")).write_text((FIXTURES / "paginated.html").read_text())
+                (out / (stem + ".html")).write_text((FIXTURES / "paginated.html").read_text(encoding="utf-8"))
                 (out / "_page_5_Figure_1.jpeg").write_bytes(b"\xff\xd8jpeg")
             return subprocess.CompletedProcess(args, code, b"", b"boom")
         return runner, calls
 
     def test_split_pages(self):
-        pages = eng.split_pages((FIXTURES / "paginated.html").read_text())
+        pages = eng.split_pages((FIXTURES / "paginated.html").read_text(encoding="utf-8"))
         self.assertEqual(set(pages), {4, 5})
         self.assertIn("Крепкие ветки", pages[4])
         self.assertIn("Вложенный блок", pages[4])

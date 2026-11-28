@@ -1,6 +1,7 @@
 """Tests for pdf2epub_parts.hybrid: the per-book pipeline with a fake recognition engine."""
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -213,7 +214,7 @@ class HybridTest(unittest.TestCase):
 
     def test_marker_error_falls_back(self):
         self.convert(FakeEngine(fail_accurate={0}), keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["1"]["source"], "fast")
         self.assertEqual(report["pages"]["2"]["source"], "accurate")
         check_epub(self.out)
@@ -271,9 +272,9 @@ class HybridTest(unittest.TestCase):
         pages = [line for line in self.lines if line.startswith("📄")]
         self.assertIn("page 1/3 · ok · ⏱ 1:00 · ", pages[0])
         self.assertIn("⏱ 2:00 · ", pages[2], "a page read twice took its share of the batch and the second reading")
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual([report["pages"][k]["seconds"] for k in "123"], [60, 60, 120])
-        log = (self.work() / "log.txt").read_text()
+        log = (self.work() / "log.txt").read_text(encoding="utf-8")
         self.assertIn("page 1: accurate", log)
         self.assertRegex(log, r"page 3: accurate .* 120 s")
 
@@ -282,7 +283,7 @@ class HybridTest(unittest.TestCase):
         self.convert(fake, keep_work=True)
         fast_calls = [p for m, p in fake.calls if m == "fast"]
         self.assertEqual(fast_calls, [[0, 1, 2], [0], [1, 2], [1], [2]])
-        self.assertTrue((self.work() / "fast" / "page-0003.html").read_text().strip())
+        self.assertTrue((self.work() / "fast" / "page-0003.html").read_text(encoding="utf-8").strip())
         self.assertFalse((self.work() / "fast" / "page-0002.html").exists(), "a failure is not cached")
 
     def test_accurate_keeps_failing_stops_the_book(self):
@@ -295,9 +296,9 @@ class HybridTest(unittest.TestCase):
 
     def test_loop_after_retry_uses_fast(self):
         self.convert(FakeEngine(loop_accurate={1}), keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["2"]["source"], "fast")
-        self.assertNotIn("и так далее и так далее", (self.work() / "merged" / "page-0002.html").read_text())
+        self.assertNotIn("и так далее и так далее", (self.work() / "merged" / "page-0002.html").read_text(encoding="utf-8"))
 
     def test_other_pdf_same_name_starts_over(self):
         with mock.patch.object(hy, "ACC_BATCH", 1):
@@ -310,7 +311,7 @@ class HybridTest(unittest.TestCase):
 
     def test_empty_page_without_report_is_redone(self):
         self.convert(FakeEngine(), keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         del report["pages"]["2"]
         (self.work() / "report.json").write_text(json.dumps(report))
         (self.work() / "merged" / "page-0002.html").write_text("")
@@ -318,19 +319,19 @@ class HybridTest(unittest.TestCase):
         second = FakeEngine()
         self.convert(second, keep_work=True)
         self.assertEqual(second.accurate_pages(), [], "rebuilt from the cached accurate reading")
-        self.assertIn(SENTENCES[1], (self.work() / "merged" / "page-0002.html").read_text())
+        self.assertIn(SENTENCES[1], (self.work() / "merged" / "page-0002.html").read_text(encoding="utf-8"))
 
     def test_empty_accurate_page_read_again(self):
         fake = FakeEngine(empty_once={1})
         self.convert(fake, keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["2"]["source"], "accurate")
         self.assertEqual(fake.accurate_pages(), [0, 1, 1, 2])
 
     def test_empty_accurate_page_is_not_kept(self):
         with mock.patch.object(hy, "FRONT_PAGES", 0):        # not a title page made a picture
             self.convert(FakeEngine(empty_accurate={1}), keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["2"]["source"], "fast")
         self.assertEqual(report["pages"]["2"]["reason"], "accurate found nothing")
         self.assertFalse((self.work() / "acc" / "page-0002.html").exists(), "a blank reading is a failure, not a result")
@@ -346,7 +347,7 @@ class HybridTest(unittest.TestCase):
         self.assertNotIn(3, fake_pages(), "the blank page is not read")
         self.assertIn(4, fake_pages(), "a drawing without text is read")
         self.assertFalse(any(len(ps) > 1 and 3 in ps for _, ps in fake.calls))
-        report = json.loads((self.work(pdf) / "report.json").read_text())
+        report = json.loads((self.work(pdf) / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["4"]["source"], "empty")
         self.assertNotIn("4 (empty)", hy.to_check(report), "blank on purpose: nothing to check")
         self.assertIn("4/5 · empty page", "\n".join(self.lines))
@@ -361,7 +362,7 @@ class HybridTest(unittest.TestCase):
         self.assertNotIn(SENTENCES[1], text)
         self.assertIn(SENTENCES[2], text)
         self.assertEqual(len(pictures), 1)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["2"]["source"], "picture")
         self.assertNotIn("check:", self.convert(FakeEngine(), keep_work=True), "nothing left to check")
 
@@ -389,7 +390,7 @@ class HybridTest(unittest.TestCase):
     def test_accurate_reading_too_little_is_named(self):
         with mock.patch.object(hy, "FRONT_PAGES", 0):
             self.convert(FakeEngine(short_accurate={1}), keep_work=True)
-        report = json.loads((self.work() / "report.json").read_text())
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["pages"]["2"]["source"], "fast")
         self.assertEqual(report["pages"]["2"]["reason"], "accurate read too little")
         self.assertTrue(any("page 2/3 · ⚠️ fast reading used (accurate read too little)" in l for l in self.lines))
@@ -465,8 +466,9 @@ class HybridTest(unittest.TestCase):
         self.assertTrue(self.stops)
 
     def test_unicode_file_name(self):
-        pdf = make_pdf(self.dir / 'Книга "тест" 1.pdf')
-        out = self.out.parent / 'Книга "тест" 1.epub'
+        name = "Книга 'тест' 1" if os.name == "nt" else 'Книга "тест" 1'   # no " in Windows names
+        pdf = make_pdf(self.dir / f"{name}.pdf")
+        out = self.out.parent / f"{name}.epub"
         self.convert(FakeEngine(), pdf=pdf, out=out)
         check_epub(out)
 

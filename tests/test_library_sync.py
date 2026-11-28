@@ -38,7 +38,7 @@ def new_token(store, login="Ann@example.com"):
 def test_code_created_once_and_has_format(tmp_path):
     code = SyncStore(tmp_path).code()
     assert re.fullmatch(r"[a-z]+(-[a-z]+){3}-\d{2}", code)
-    assert (tmp_path / ".sync" / "code.txt").read_text().strip() == code
+    assert (tmp_path / ".sync" / "code.txt").read_text(encoding="utf-8").strip() == code
     assert SyncStore(tmp_path).code() == code
 
 
@@ -102,7 +102,7 @@ def test_login_taken_409_case_insensitive(store):
 def test_email_is_trimmed_and_lower_cased(store, tmp_path):
     assert register(store, " Jane.Doe+books@Example.COM ")[0] == 200
     acc = tmp_path / ".sync" / "accounts" / "jane.doe+books@example.com.json"
-    assert json.loads(acc.read_text())["login"] == "jane.doe+books@example.com"
+    assert json.loads(acc.read_text(encoding="utf-8"))["login"] == "jane.doe+books@example.com"
     assert call(store, "POST", "/__sync/login",
                 {"login": "jane.doe+books@example.com", "password": "pw123456"})[0] == 200
 
@@ -249,7 +249,7 @@ def test_is_private():
 
 def test_passwords_and_tokens_not_stored_plain(store, tmp_path):
     token = new_token(store)
-    text = (tmp_path / ".sync" / "accounts" / "ann@example.com.json").read_text()
+    text = (tmp_path / ".sync" / "accounts" / "ann@example.com.json").read_text(encoding="utf-8")
     assert "pw123456" not in text and token not in text
     acc = json.loads(text)
     assert acc["login"] == "ann@example.com" and acc["iterations"] == 200000
