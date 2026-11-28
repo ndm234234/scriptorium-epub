@@ -623,7 +623,7 @@ Every page is read from its picture, the way a person reads it, by
    `~/.cache/huggingface/`. Nothing is installed system-wide.
 2. Each book is read twice: a fast pass over the whole book (minutes), then a careful pass
    page by page (about **a minute a page** on a CPU — a 230-page book takes about 4 hours;
-   faster with an NVIDIA graphics card, see below).
+   about 1.4 times faster on a GTX 1050 Ti (a newer NVIDIA card with more memory should do better), see below).
    The careful reading is checked word by word against the fast one and the PDF's own text
    layer: foreign or misread words are outvoted, and lines, list items or paragraphs that
    the careful pass dropped are put back in place.

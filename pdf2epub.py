@@ -1204,9 +1204,10 @@ class Progress:
             self.shown = False
 
 
-def estimate(pages: int) -> str:
-    """Time of the whole recognition: about a minute a page on a CPU."""
-    minutes = pages
+def estimate(pages: int, gpu: bool = False) -> str:
+    """Time of the whole recognition: about a minute a page on a CPU; on a graphics card
+    about 1.4 times faster (measured on a GTX 1050 Ti, a newer card is faster still)."""
+    minutes = round(pages / 1.4) if gpu else pages
     return f"~{minutes} min" if minutes < 60 else f"~{minutes / 60:.1f} h"
 
 
@@ -1423,7 +1424,7 @@ def main() -> int:
             print("⚠️  The recognition engine is not available: using quick mode (the PDF text layer only)")
         else:
             pages = sum(len([n for n in args.only if n <= job[4]]) if args.only else job[4] for job in jobs)
-            print(f"⏱️  {estimate(pages)} for {pages} pages "
+            print(f"⏱️  {estimate(pages, engine.gpu is not None)} for {pages} pages "
                   "(it can be stopped with Ctrl+C: a draft of the whole book is made, "
                   "and it goes on from the same page next time)\n")
 

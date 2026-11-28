@@ -625,6 +625,8 @@ class TimeTest(unittest.TestCase):
         import pdf2epub
         self.assertEqual(pdf2epub.estimate(9), "~9 min")
         self.assertEqual(pdf2epub.estimate(228), "~3.8 h")
+        self.assertEqual(pdf2epub.estimate(228, gpu=True), "~2.7 h")
+        self.assertEqual(pdf2epub.estimate(10, gpu=True), "~7 min")
 
     def test_time_left_counts_only_recognised_pages(self):
         self.assertEqual(hy.time_left(elapsed=240, recognised=2, remaining=3), 360)
