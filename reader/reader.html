@@ -1,0 +1,2542 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" id="themeColor" content="#fdfcf8">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Offline EPUB reader: epub.js + JSZip are local files next to this page. -->
+<script src="jszip.min.js"></script>
+<script src="epub.min.js"></script>
+<!-- Sync between devices through the library's own server (optional: signed out, nothing is sent) -->
+<script src="sync-merge.js"></script>
+<script src="sync.js"></script>
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+  :root { --bg: #fdfcf8; --text: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.09);
+          --panel: #ffffff; --accent: #3563e9; --accent-soft: rgba(53,99,233,.1); --hover: rgba(0,0,0,.05);
+          --bar: rgba(253,252,248,.85); --shadow: 0 10px 30px -10px rgba(0,0,0,.25); color-scheme: light; }
+  :root[data-theme=sepia] { --bg: #f4ecd8; --text: #3b2f1e; --muted: #6f604a; --line: rgba(59,47,30,.13);
+          --panel: #f9f3e3; --accent: #a0522d; --accent-soft: rgba(160,82,45,.12); --bar: rgba(244,236,216,.85); }
+  :root[data-theme=dark]  { --bg: #161618; --text: #d8d8dc; --muted: #8e8e94; --line: rgba(255,255,255,.09);
+          --panel: #1f1f22; --accent: #7ea2ff; --accent-soft: rgba(126,162,255,.15); --hover: rgba(255,255,255,.07);
+          --bar: rgba(22,22,24,.85); --shadow: 0 10px 30px -10px rgba(0,0,0,.8); color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overscroll-behavior: none; }   /* a swipe turns the page, never "browser back" */
+  body { font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); display: flex; flex-direction: column; overflow: hidden;
+         -webkit-font-smoothing: antialiased; transition: background .2s, color .2s; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+        stroke-linecap: round; stroke-linejoin: round; }
+  button, .btn { font: inherit; color: var(--text); background: none; border: 0;
+         border-radius: 10px; padding: 6px 10px; cursor: pointer; text-decoration: none; white-space: nowrap;
+         transition: background .15s, color .15s; }
+  button:hover, .btn:hover { background: var(--hover); }
+  button:disabled { opacity: .3; cursor: default; background: none; }
+  /* Icon buttons in bars: same size everywhere */
+  .ib { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px;
+        min-width: 36px; padding: 0 8px; color: var(--text); font-size: 14px; font-weight: 500; }
+  .ib .ic { width: 20px; height: 20px; }
+  #themeBtn { position: relative; }
+  /* The theme button's picture: an "A" in a circle (Auto), a sun (light), a warm sun (sepia), a
+     moon (dark). On a change the old one turns away and fades, the new one turns in. */
+  #themeBtn .ti { opacity: 0; transform: rotate(-120deg) scale(.3); transform-origin: 12px 12px;
+                  transition: opacity .3s ease, transform .55s cubic-bezier(.3, 1.4, .5, 1); }
+  :root[data-theme-choice=auto] #themeBtn .ti[data-t=auto], :root[data-theme-choice=light] #themeBtn .ti[data-t=light],
+  :root[data-theme-choice=sepia] #themeBtn .ti[data-t=sepia], :root[data-theme-choice=dark] #themeBtn .ti[data-t=dark] {
+    opacity: 1; transform: none; }
+  #themeBtn .ti[data-t=sepia] { stroke: #b0651f; }
+  #themeBtn .ti[data-t=sepia] circle { fill: #e6a54a; }
+  #themeBtn .ti[data-t=dark] path { fill: currentColor; fill-opacity: .18; }
+  @media (prefers-reduced-motion: reduce) { #themeBtn .ti { transition: none; } }
+  .ib.active { background: var(--accent-soft); color: var(--accent); }
+  .ib.on { color: var(--accent); }
+  .ib.on .ic { fill: currentColor; }
+  .aa { font-family: Georgia, "Times New Roman", serif; font-weight: 600; line-height: 1; }
+  .aa.s { font-size: 14px; } .aa.l { font-size: 20px; }
+  .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; flex: none; }
+  header, footer { display: flex; align-items: center; gap: 2px; padding: 6px 10px;
+         border-color: var(--line); border-style: solid; border-width: 0; flex: none; }
+  header { border-bottom-width: 1px; height: 52px; background: var(--bar);
+           -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  footer { border-top-width: 1px; justify-content: space-between; color: var(--muted); font-size: 13px;
+           flex-wrap: wrap; row-gap: 2px; padding-top: 4px; }
+  #chapter, #pct { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The footer keeps one height from the start: the page is laid out for the space left, and if
+     the footer grew after the book opened (empty text line filled, progress bar swapped for the
+     slider) the bottom line of the page was cut off and pages no longer matched the saved place */
+  #chapter, #where, #pct { min-height: 18px; line-height: 18px; }
+  #pct { text-align: right; }
+  /* Progress slider: the filled part is what has been read */
+  #seek { flex: 0 0 100%; margin: 4px 0; height: 22px; cursor: pointer; background: transparent;
+          -webkit-appearance: none; appearance: none; --p: 0%; }
+  #seek:disabled { cursor: default; opacity: .4; }
+  /* While page positions are being computed: a progress bar in place of the slider */
+  #navLoad { flex: 0 0 100%; display: grid; gap: 4px; margin: 4px 0; height: 22px; align-content: center; }
+  .navHead { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 500; line-height: 14px;
+             color: var(--text); white-space: nowrap; }
+  .navHead small { color: var(--muted); font-weight: 400; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .navHead b { margin-left: auto; color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
+  .spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--accent-soft);
+          border-top-color: var(--accent); animation: spin .75s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #navTrack { height: 4px; border-radius: 4px; background: var(--line); --p: 2%; }
+  #navFill { position: relative; height: 100%; width: var(--p); border-radius: 4px; overflow: hidden;
+             background: var(--accent);
+             background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), var(--accent));
+             box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+             transition: width .6s cubic-bezier(.2,.8,.2,1); }
+  #navFill::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+             background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent);
+             animation: shimmer 1.4s ease-in-out infinite; }
+  @keyframes shimmer { to { transform: translateX(100%); } }
+  #seek::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+          background: linear-gradient(to right, var(--accent) var(--p), var(--line) var(--p)); }
+  #seek::-moz-range-track { height: 6px; border-radius: 3px;
+          background: linear-gradient(to right, var(--accent) var(--p), var(--line) var(--p)); }
+  #seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px;
+          border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+  #seek::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+          border: 2px solid var(--bg); }
+  #title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+           font-weight: 600; font-size: 14px; text-align: center; padding: 0 8px; }
+  #where { flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 600px) { #where { text-align: left; } }   /* no chapter name on its left there */
+  /* clip: closed side panels sit outside it, and focusing them must never scroll the page sideways */
+  #stage { flex: 1; position: relative; display: flex; min-height: 0; overflow: hidden; overflow: clip; }
+  #viewer { flex: 1; min-width: 0; margin: 16px 0; }
+  /* Scrolling: the browser must not move the text by itself when a chapter above grows (scroll
+     anchoring): epub.js and the reader keep the place, and both at once moved it twice */
+  #viewer .epub-container { overflow-anchor: none; }
+  /* Page arrows: a quiet full-height strip with a round button in the middle */
+  .side { flex: none; width: 64px; padding: 0; border-radius: 0; color: var(--muted);
+          display: flex; align-items: center; justify-content: center; }
+  .side:hover { background: none; color: var(--text); }
+  .side .ic { width: 44px; height: 44px; padding: 11px; border-radius: 50%; stroke-width: 2;
+              transition: background .15s, transform .15s; }
+  .side:hover:not(:disabled) .ic { background: var(--hover); }
+  .side:active:not(:disabled) .ic { transform: scale(.92); }
+  #toc { position: absolute; z-index: 10; top: 0; left: 0; bottom: 0; width: min(360px, 90vw);
+         background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto;
+         padding: 10px 0 30px; box-shadow: 4px 0 16px rgba(0,0,0,.12); transform: translateX(-105%);
+         transition: transform .2s; }
+  #toc.open { transform: none; }
+  #toc a { display: block; padding: 7px 18px; color: var(--text); text-decoration: none; }
+  #toc a:hover { background: var(--hover); }
+  #toc a.current { color: var(--accent); font-weight: 600; }
+  #toc ul { list-style: none; margin: 0; padding: 0; }
+  #toc ul ul a { padding-left: 34px; } #toc ul ul ul a { padding-left: 50px; }
+  #start { position: absolute; inset: 0; z-index: 20; background: var(--bg); display: flex;
+           flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+           padding: 24px; text-align: center; }
+  #start.drag { outline: 3px dashed var(--accent); outline-offset: -16px; }
+  #start h2 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+  .startIcon { width: 64px; height: 64px; padding: 16px; border-radius: 18px; color: #fff; stroke-width: 1.8;
+               background: linear-gradient(135deg, #5b8cff, #3563e9); box-shadow: 0 8px 24px -8px rgba(53,99,233,.6); }
+  #start p { margin: 0; color: var(--muted); max-width: 560px; }
+  #start .pick { background: var(--accent); color: #fff; padding: 11px 22px; font-size: 15px; font-weight: 600;
+                 border-radius: 12px; box-shadow: 0 6px 16px -6px var(--accent); }
+  #start .pick:hover { filter: brightness(1.08); }
+  #start code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+  /* Search panel (right side) */
+  #search { position: absolute; z-index: 10; top: 0; right: 0; bottom: 0; width: min(380px, 92vw);
+            background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
+            box-shadow: -4px 0 16px rgba(0,0,0,.12); transform: translateX(105%); transition: transform .2s; }
+  #search.open { transform: none; }
+  #searchBar { display: flex; gap: 4px; padding: 10px; align-items: center; border-bottom: 1px solid var(--line); }
+  #q { flex: 1; min-width: 0; height: 36px; font: inherit; color: var(--text); background: var(--bg);
+       border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+  #q:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #searchBar .ib, #marksBar .ib { min-width: 34px; height: 34px; padding: 0 6px; }
+  #searchBar .ic, #marksBar .ic { width: 18px; height: 18px; }
+  #searchInfo { padding: 6px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px;
+                align-items: center; justify-content: space-between; min-height: 30px; }
+  #results { flex: 1; overflow-y: auto; padding-bottom: 30px; position: relative; }
+  #results h4 { margin: 0; padding: 10px 12px 4px; font-size: 12px; color: var(--muted); font-weight: 600;
+                text-transform: uppercase; letter-spacing: .03em; position: sticky; top: 0; background: var(--panel); }
+  #results a { display: block; padding: 6px 12px; color: var(--text); text-decoration: none; font-size: 14px;
+               border-left: 3px solid transparent; }
+  #results a:hover { background: var(--hover); }
+  #results a.current { border-left-color: var(--accent); background: var(--hover); }
+  #results a small { color: var(--muted); margin-right: 6px; font-variant-numeric: tabular-nums; }
+  #results mark { background: #ffd54a; color: #000; border-radius: 2px; padding: 0 1px; }
+  /* Compact navigation over the page while the panel is closed */
+  #searchPill { position: absolute; z-index: 9; bottom: 12px; left: 50%; transform: translateX(-50%);
+                display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px;
+                background: var(--bar); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+                border: 1px solid var(--line); box-shadow: var(--shadow); }
+  #searchPill .ib { border-radius: 999px; height: 32px; min-width: 32px; }
+  #searchPill .ic { width: 18px; height: 18px; }
+  #pillCount { padding: 0 10px; }
+  #pillCount { font-variant-numeric: tabular-nums; }
+  /* Bookmarks panel (right side) */
+  #marks { position: absolute; z-index: 10; top: 0; right: 0; bottom: 0; width: min(380px, 92vw);
+           background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
+           box-shadow: -4px 0 16px rgba(0,0,0,.12); transform: translateX(105%); transition: transform .2s; }
+  #marks.open { transform: none; }
+  #marksBar { display: flex; gap: 4px; padding: 10px; align-items: center; border-bottom: 1px solid var(--line); }
+  #marksBar b { flex: 1; }
+  #marksBar button { padding: 6px 8px; }
+  #markFind { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  #markFilter { width: 100%; height: 34px; font: inherit; color: var(--text); background: var(--bg);
+                border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+  #markFilter:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #markList mark, #results .mine mark { background: #ffd54a; color: #000; border-radius: 2px; padding: 0 1px; }
+  #markList.filtering .mnote { -webkit-line-clamp: unset; }
+  .mark a em { display: block; font-style: normal; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #results .mine { display: block; padding: 7px 12px; color: var(--text); text-decoration: none; font-size: 14px;
+                   border-left: 3px solid var(--accent); margin: 2px 0; }
+  #results .mine:hover { background: var(--hover); }
+  #results .mine b { display: block; font-weight: 600; margin-top: 1px; }
+  #results .mine q { display: block; quotes: none; margin-top: 3px; padding: 4px 8px; border-radius: 6px;
+                     background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+  #results .mine .ic { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; color: var(--accent); }
+  #markList { flex: 1; overflow-y: auto; padding-bottom: 30px; position: relative; }
+  #markList .empty { padding: 14px 12px; color: var(--muted); font-size: 14px; }
+  .mark { display: flex; flex-wrap: wrap; align-items: flex-start; border-left: 3px solid transparent; }
+  .mark.current { border-left-color: var(--accent); background: var(--hover); }
+  .mark:hover { background: var(--hover); }
+  .mark a { flex: 1; min-width: 0; display: block; padding: 7px 4px 7px 12px; color: var(--text);
+            text-decoration: none; font-size: 14px; }
+  .mark a small { display: block; color: var(--muted); font-size: 12px; white-space: nowrap;
+                  overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .mark a span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mark a span.named { font-weight: 600; }
+  .mark input { width: 100%; font: inherit; color: var(--text); background: var(--bg);
+                border: 1px solid var(--accent); border-radius: 6px; padding: 3px 6px; margin-top: 2px; }
+  .mark button { flex: none; width: 32px; height: 32px; padding: 7px; margin-top: 6px; color: var(--muted); opacity: .6; }
+  .mark button .ic { width: 18px; height: 18px; }
+  .mark button.has { color: var(--accent); opacity: 1; }
+  /* The bookmark's own note: shown under it, click to edit */
+  .mnote { flex-basis: 100%; margin: -2px 10px 9px 12px; padding: 7px 10px; border-radius: 8px; cursor: text;
+           background: var(--hover); border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.45;
+           white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6;
+           -webkit-box-orient: vertical; overflow: hidden; }
+  textarea.mnote { display: block; width: calc(100% - 22px); min-height: 84px; max-height: 50vh; resize: vertical;
+           font: inherit; font-size: 14px; color: var(--text); border: 1px solid var(--accent);
+           border-left-width: 3px; outline: none; -webkit-line-clamp: none; }
+  @media (max-width: 600px) { textarea.mnote, .mark input, #markFilter, #q { font-size: 16px; } }   /* iPhone zooms in on smaller text fields */
+  .mnote-hint { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: -4px 10px 10px 12px;
+                font-size: 12px; color: var(--muted); }
+  .mnote-hint span { flex: 1; }
+  .mark .mnote-hint button { width: auto; height: 32px; margin: 0; padding: 0 14px; opacity: 1; border-radius: 999px;
+                font-weight: 600; color: #fff; background: var(--accent); }
+  /* Touch screens: bigger targets, no keyboard hints, panels over the whole width */
+  @media (hover: none) and (pointer: coarse) {
+    .mark button { width: 44px; height: 44px; padding: 12px; margin-top: 2px; opacity: .75; }
+    .mark .mnote-hint button { height: 40px; padding: 0 20px; }
+    .mnote-hint .keys { display: none; }
+    textarea.mnote { min-height: 120px; }
+    #toast button { height: 40px; }
+  }
+  @media (max-width: 600px) { #marks, #search { width: 100vw; border-left: 0; } }
+  /* "Bookmark added · Add note" */
+  #toast { position: absolute; z-index: 9; bottom: 14px; left: 50%; transform: translate(-50%, 12px); opacity: 0;
+           pointer-events: none; transition: opacity .2s, transform .2s; display: flex; align-items: center; gap: 4px;
+           padding: 4px 4px 4px 14px; border-radius: 999px; font-size: 14px; white-space: nowrap;
+           background: var(--bar); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+           border: 1px solid var(--line); box-shadow: var(--shadow); }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast button { border-radius: 999px; height: 32px; padding: 0 12px; color: var(--accent); font-weight: 600; gap: 6px; }
+  #toast .ic { width: 16px; height: 16px; }
+  .mark:hover button, .mark button:focus { opacity: 1; }
+  /* Text settings ("Aa"): size, font, layout */
+  #typoBtn .aa { font-size: 17px; }
+  #typo, #acct { position: absolute; z-index: 11; top: 8px; right: 8px; width: min(330px, calc(100vw - 16px));
+          padding: 12px; display: grid; gap: 12px; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 14px; box-shadow: var(--shadow); opacity: 0; visibility: hidden; transform: translateY(-6px);
+          transition: opacity .15s, transform .15s, visibility .15s; max-height: calc(100% - 16px); overflow-y: auto; }
+  #typo.open, #acct.open { opacity: 1; visibility: visible; transform: none; }
+  /* One tab at a time: Size, Font, Layout */
+  #typo .tabs, #acct .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--hover); }
+  #typo .tabs button, #acct .tabs button { flex: 1; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 14px; color: var(--muted); }
+  #typo .tabs button.on, #acct .tabs button.on { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  #typo [data-pane], #acct [data-pane] { display: none; }
+  #typo [data-pane].on { display: block; }
+  #typo p, #acct p { margin: 6px 2px 0; font-size: 12px; color: var(--muted); line-height: 1.35; }
+  /* Account (sync between devices): over the start screen too, it works before a book is open */
+  #acct { z-index: 21; }
+  #acct [data-pane].on, #acctOut { display: grid; gap: 8px; margin-top: 10px; }
+  #acctIn, #acctOut { margin: 0; }
+  #acct input { height: 36px; min-width: 0; font: inherit; color: var(--text); background: var(--bg);
+                border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+  #acct input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #acct .go { height: 36px; background: var(--accent); color: #fff; font-weight: 600; }
+  #acct .go:hover { filter: brightness(1.08); }
+  #acct .row { display: flex; gap: 8px; } #acct .row button { flex: 1; height: 36px; }
+  #acct .row button:not(.go) { background: var(--hover); }
+  #acctWho { font-size: 14px; } #acctStatus { margin: 0 2px; }
+  #acctErr { margin: 8px 2px 0; font-size: 13px; color: #d93025; }
+  #acctErr:empty { display: none; }
+  @media (max-width: 600px) { #acct input { font-size: 16px; } }   /* iPhone zooms in on smaller text fields */
+  .seg { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--hover); }
+  .seg button { flex: 1; height: 34px; padding: 0 8px; border-radius: 8px; font-size: 14px; }
+  .seg button.on { background: var(--bg); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .seg button:disabled { opacity: .35; }
+  .seg.faces { display: grid; grid-template-columns: 1fr 1fr; }
+  .seg.faces button { height: auto; min-height: 50px; padding: 6px 8px; display: grid; gap: 1px; line-height: 1.2; }
+  .seg.faces .wide2 { grid-column: 1 / -1; min-height: 36px; }
+  .seg.faces b { font-size: 15px; font-weight: 400; }
+  .seg.faces button.on b { font-weight: 700; }
+  .seg.faces small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  #bookFont:empty { display: none; }
+  /* "Scroll text": a row like the buttons above it */
+  .check { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-height: 38px; padding: 0 12px;
+           border-radius: 10px; background: var(--hover); font-size: 14px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+  @media (hover: none) and (pointer: coarse) { .check { min-height: 46px; } }
+  #fontPct { flex: 1.3; display: grid; place-items: center; font-size: 14px; font-weight: 600;
+             font-variant-numeric: tabular-nums; }
+  @media (hover: none) and (pointer: coarse) { .seg button { height: 42px; } }
+  .hidden { display: none !important; }
+  /* Printing is for computers; phones print badly anyway */
+  @media (hover: none) and (pointer: coarse), (max-width: 600px) { #printBtn { display: none; } }
+  /* Printing: only the open pages, as on the screen (the size is set when printing starts) */
+  @media print {
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+    body { display: block !important; }
+    body > *:not(#stage), #stage > *:not(#viewer) { display: none !important; }
+    #stage { display: block !important; overflow: visible !important; }
+  }
+  @media (max-width: 600px) { .side { display: none; } #viewer { margin: 8px 12px; } .wide { display: none; }
+                              .sep { display: none; } header { padding: 6px 4px; } .ib { min-width: 34px; padding: 0 5px; } }
+  @media (max-width: 480px) { #openBtn { display: none; } }   /* the start screen has its own "Choose file" */
+  /* Phones and tablets (body.touchui): the text takes the screen, only the status line stays.
+     A tap in the middle (body.bars) brings the toolbar and the slider OVER the text: the reading
+     area never changes size, so the page is not laid out again and the place doesn't move. */
+  body.touchui header { position: fixed; z-index: 15; top: 0; left: 0; right: 0; box-shadow: var(--shadow); }
+  body.touchui footer { position: relative; z-index: 15; }
+  body.touchui #seek, body.touchui #navLoad { position: absolute; left: 0; right: 0; bottom: 100%; margin: 0;
+         height: 44px; padding: 0 14px; background: var(--bar); border-top: 1px solid var(--line);
+         -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  body.touchui header, body.touchui #seek, body.touchui #navLoad {
+         opacity: 0; visibility: hidden; transition: opacity .18s, transform .18s, visibility .18s; }
+  body.touchui header { transform: translateY(-100%); }
+  body.touchui #seek, body.touchui #navLoad { transform: translateY(8px); }
+  body.touchui.bars header, body.touchui.bars #seek, body.touchui.bars #navLoad {
+         opacity: 1; visibility: visible; transform: none; }
+  /* Aa on a touch screen: a sheet sliding down from under the toolbar, at most half the screen,
+     so the text below shows what a change does */
+  body.touchui #typo, body.touchui #acct { top: 52px; left: 0; right: 0; width: auto; max-height: calc(50% - 52px);
+         border-width: 0 0 1px; border-radius: 0 0 16px 16px; transform: translateY(-16px); padding: 10px 14px 14px; }
+  body.touchui #typo.open, body.touchui #acct.open { transform: none; }
+  /* Aa: each tab whole, never scrolled (a setting below the fold goes unfound): a little over half
+     the screen if the fonts need it, still leaving the book's text in sight below */
+  body.touchui #typo { max-height: min(400px, calc(100% - 52px - 180px)); }
+  body.touchui #typo .check { margin-top: 8px; min-height: 42px; }
+  /* all the fonts at once: three in a row; "As in book" one line */
+  body.touchui .seg.faces { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body.touchui .seg.faces button { min-height: 42px; padding: 3px 2px; }
+  body.touchui .seg.faces [data-v=book] { min-height: 36px; grid-auto-flow: column; justify-content: center; align-content: center; align-items: baseline; gap: 8px; }
+  body.touchui .seg.faces button:not([data-v=book]) { grid-column: auto; }
+  body.touchui .seg.faces b { font-size: 14px; }
+  body.touchui .seg.faces small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* As much text as fits: no space around the page here; the page's own margins (typoCss) are
+     the same above and below the text */
+  body.touchui #viewer { margin-top: 0; margin-bottom: 0; }
+</style>
+<!-- the app's theme (Auto, light, sepia, dark), set before the page shows -->
+<script src="theme.js"></script>
+<!-- bold word starts (Aa → Font) -->
+<script src="bold.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+  <symbol id="i-toc" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M18 21l-6-4-6 4V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-bookmarks" viewBox="0 0 24 24"><path d="M15 21l-5-3.5L5 21V8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/><path d="M9 3h8a2 2 0 0 1 2 2v13"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 8h8M8 12h5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
+</svg>
+<header>
+  <a id="back" class="btn ib hidden" href="../../index.html" title="Back to catalog (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="wide">Catalog</span></a>
+  <button id="tocBtn" class="ib" title="Contents (T)" disabled><svg class="ic" aria-hidden="true"><use href="#i-toc"/></svg><span class="wide">Contents</span></button>
+  <div id="title"></div>
+  <button id="typoBtn" class="ib" title="Text: size, font, layout" aria-label="Text settings" aria-expanded="false" disabled><span class="aa">Aa</span></button>
+  <span class="sep"></span>
+  <button id="markBtn" class="ib" title="Bookmark this page (M)" aria-label="Bookmark this page" disabled><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
+  <button id="marksBtn" class="ib" title="Bookmarks (B)" aria-label="Bookmarks" disabled><svg class="ic" aria-hidden="true"><use href="#i-bookmarks"/></svg></button>
+  <button id="searchBtn" class="ib" title="Search in the book (Ctrl+F)" aria-label="Search" disabled><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
+  <span class="sep"></span>
+  <button id="printBtn" class="ib" title="Print the open pages (Ctrl+P)" aria-label="Print" disabled><svg class="ic" aria-hidden="true"><use href="#i-print"/></svg></button>
+  <button id="themeBtn" class="ib" title="Theme: Auto (as the system)" aria-label="Theme: Auto (as the system)"><svg class="ic ticon" viewBox="0 0 24 24" aria-hidden="true">
+      <g class="ti" data-t="auto"><circle cx="12" cy="12" r="9"/><path d="M8.6 16.3 12 7.7l3.4 8.6M9.9 13.2h4.2"/></g>
+      <g class="ti" data-t="light"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
+      <g class="ti" data-t="sepia"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
+      <g class="ti" data-t="dark"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/></g>
+    </svg></button>
+  <button id="acctBtn" class="ib hidden" title="Account: reading places and bookmarks on all your devices" aria-label="Account" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg></button>
+  <button id="openBtn" class="ib" title="Open another EPUB file" aria-label="Open file"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg></button>
+</header>
+<div id="stage">
+  <button id="prev" class="side" title="Previous page (←)" aria-label="Previous page" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+  <div id="viewer"></div>
+  <button id="next" class="side" title="Next page (→)" aria-label="Next page" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button>
+  <nav id="toc"></nav>
+  <aside id="search">
+    <form id="searchBar">
+      <input id="q" type="search" placeholder="Search in the book" autocomplete="off" aria-label="Search text">
+      <button type="button" id="hitPrev" class="ib" title="Previous match (Shift+Enter, Shift+F3)" disabled><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></button>
+      <button type="button" id="hitNext" class="ib" title="Next match (Enter, F3)" disabled><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button type="button" id="searchClose" class="ib" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </form>
+    <div id="searchInfo"><span id="searchStatus">Type a word or phrase and press Enter</span><span id="hitCount"></span></div>
+    <div id="results"></div>
+  </aside>
+  <aside id="marks">
+    <div id="marksBar">
+      <b>Bookmarks</b>
+      <button id="markPrev" class="ib" title="Previous bookmark ([)" disabled><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></button>
+      <button id="markNext" class="ib" title="Next bookmark (])" disabled><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button id="marksClose" class="ib" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="markFind"><input id="markFilter" type="search" placeholder="Search bookmarks &amp; notes"
+         autocomplete="off" aria-label="Search bookmarks and notes"></div>
+    <div id="markList"></div>
+  </aside>
+  <div id="typo" role="dialog" aria-label="Text settings">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="size">Size</button>
+      <button role="tab" data-tab="font">Font</button>
+      <button role="tab" data-tab="layout">Layout</button>
+    </div>
+    <div data-pane="size" role="tabpanel">
+      <div class="seg">
+        <button id="smaller" title="Smaller text (−)" aria-label="Smaller text" disabled><span class="aa s">A</span></button>
+        <span id="fontPct">100%</span>
+        <button id="bigger" title="Bigger text (+)" aria-label="Bigger text" disabled><span class="aa l">A</span></button>
+      </div></div>
+    <div data-pane="font" role="tabpanel">
+      <div class="seg faces" id="faceSeg">
+        <button data-v="book" class="wide2"><b>As in book</b><small id="bookFont"></small></button>
+      </div>
+      <label class="check"><input type="checkbox" id="boldStarts">Bold word starts</label>
+      <p>First letters of every word in bold. On this device only.</p></div>
+    <div data-pane="layout" role="tabpanel">
+      <div class="seg" id="layoutSeg">
+        <button data-v="book">As in book</button>
+        <button data-v="even">Same in all books</button>
+      </div>
+      <p>Same line spacing, paragraph indents and justified text in every book.</p>
+      <label class="check"><input type="checkbox" id="scrollText">Scroll text</label>
+      <p>The whole book as one ribbon, scrolled up instead of turned page by page.</p></div>
+  </div>
+  <div id="acct" role="dialog" aria-label="Account">
+    <div id="acctIn">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="signin">Sign in</button>
+        <button role="tab" data-tab="create">Create account</button>
+      </div>
+      <form id="acctSignIn" novalidate data-pane="signin" role="tabpanel">
+        <input name="login" type="email" inputmode="email" placeholder="Email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-label="Email">
+        <input name="password" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+        <button class="go" type="submit">Sign in</button>
+      </form>
+      <form id="acctCreate" novalidate data-pane="create" role="tabpanel">
+        <input name="login" type="email" inputmode="email" placeholder="Email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-label="Email">
+        <input name="password" type="password" placeholder="Password" autocomplete="new-password" aria-label="Password">
+        <input name="password2" type="password" placeholder="Password again" autocomplete="new-password" aria-label="Password again">
+        <input name="code" placeholder="Library code" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Library code">
+        <button class="go" type="submit">Create account</button>
+      </form>
+    </div>
+    <div id="acctOut">
+      <div id="acctWho">Signed in as <b id="acctLogin"></b></div>
+      <p id="acctStatus"></p>
+      <div class="row"><button id="acctSync" class="go">Sync now</button><button id="acctSignOut">Sign out</button></div>
+    </div>
+    <p id="acctErr" role="alert"></p>
+    <p>Reading places, bookmarks and settings follow you to your other devices.
+      The library code is shown in the library computer's launcher window.</p>
+  </div>
+  <div id="toast" role="status"><span id="toastText"></span>
+    <button id="toastAct" class="ib"><svg class="ic" aria-hidden="true"><use href="#i-note"/></svg>Add note</button></div>
+  <div id="searchPill" class="hidden">
+    <button id="pillPrev" class="ib" title="Previous match (Shift+F3)"><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+    <button id="pillCount" class="ib" title="Show all matches"></button>
+    <button id="pillNext" class="ib" title="Next match (F3)"><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button>
+    <button id="pillClear" class="ib" title="Clear search"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="start">
+    <svg class="ic startIcon" aria-hidden="true"><use href="#i-book"/></svg>
+    <h2 id="startTitle">EPUB reader</h2>
+    <p id="startText">Choose an EPUB file or drop it here. The book is opened right in the browser:
+      nothing is uploaded anywhere, no internet needed.</p>
+    <button class="pick" id="pickBtn">Choose EPUB file…</button>
+    <p id="startHint"></p>
+  </div>
+</div>
+<footer>
+  <input id="seek" type="range" min="0" max="1000" step="1" value="0" disabled
+         title="Progress: drag to go to any place in the book" aria-label="Position in the book">
+  <div id="navLoad" class="hidden" role="progressbar" aria-label="Preparing navigation" aria-valuemin="0" aria-valuemax="100"
+       title="Counting pages across the whole book; the slider appears when it is done">
+    <div class="navHead"><span class="spin"></span><span>Preparing navigation</span>
+      <small class="wide">· counting pages, only the first time</small><b id="navPct">0%</b></div>
+    <div id="navTrack"><div id="navFill"></div></div>
+  </div>
+  <span id="chapter" class="wide"></span>
+  <span id="where"></span>
+  <span id="pct"></span>
+</footer>
+<input id="file" type="file" accept=".epub,application/epub+zip" hidden>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+
+// epub.js bug: when the manifest lists a file that is missing from the book, its blob URL fails
+// and is dropped from replacementUrls, so every later picture / font / stylesheet gets the
+// neighbour's blob (broken images). Keep the list aligned: a missing file keeps its own path.
+(() => {
+  const proto = ePub.Book && ePub.Book.prototype, orig = proto && proto.replacements;
+  if (!orig) return;
+  proto.replacements = function () {
+    const res = this.resources, own = res && res.replacements;
+    if (own && !res.alignedFix) {
+      res.alignedFix = true;
+      res.replacements = function () {
+        return own.call(res).then(all => {
+          if (Array.isArray(all) && all.length === res.urls.length)
+            res.replacementUrls = all.map((u, i) => typeof u === "string" ? u : res.urls[i]);
+          return all;
+        });
+      };
+    }
+    return orig.call(this);
+  };
+})();
+function icon(name) {   // <svg class="ic"><use href="#i-name"></svg> from the sprite at the top
+  const svg = document.createElementNS(NS, "svg"), use = document.createElementNS(NS, "use");
+  svg.setAttribute("class", "ic");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+const store = {   // localStorage may be unavailable (private mode, blocked site data)
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+// Sync between devices (sync.js); a stand-in that does nothing if it isn't there
+const Sync = window.LibrarySync || { available: () => false, signedIn: () => false, account: () => null,
+  lastSync: () => null, changed() {}, setMarkOrder() {}, onRemoteChange() {}, sendPlaceNow() {},
+  syncNow: async () => "signed-out", logout: async () => ({ ok: true }),
+  login: async () => ({ ok: false, error: "offline" }), register: async () => ({ ok: false, error: "offline" }) };
+// The book's own pages in the shown theme (Auto is the system's light or dark, see theme.js).
+// epub.js keeps every theme's stylesheet once it was selected and only switches a class
+// on <body>, so each rule is scoped to its theme class: otherwise dark/sepia rules
+// (with !important) would still apply after switching back to light.
+const THEME_CSS = {
+  light: { "body.light": { color: "#1d1d1f", background: "#fdfcf8" } },
+  sepia: { "body.sepia": { color: "#3b2f1e !important", background: "#f4ecd8 !important" },
+           "body.sepia *": { color: "inherit !important", "background-color": "transparent !important" },
+           // a picture of ink on paper (markInk): its white takes the page's colour
+           "body.sepia img.ink": { "mix-blend-mode": "multiply" } },
+  dark:  { "body.dark": { color: "#d8d8dc !important", background: "#161618 !important" },
+           "body.dark *": { color: "inherit !important", "background-color": "transparent !important" },
+           "body.dark a, body.dark a *": { color: "#6ea0ff !important" },
+           // ink on paper turns light on dark; other pictures (photos, colour) are only dimmed
+           "body.dark img.ink": { filter: "invert(1) hue-rotate(180deg) brightness(.85)", "mix-blend-mode": "screen" },
+           "body.dark img:not(.ink)": { filter: "brightness(.85)" } },
+};
+// Pictures of ink on paper (a scanned page, a title page, a black-and-white diagram) get the class
+// "ink", so sepia and dark can recolour them like the text. Seen small: little colour, mostly
+// light, few middle greys (a black-and-white photo has many: it is not ink and is not inverted).
+const INK = { size: 40, chroma: 20, light: 0.5, mid: 0.3 };
+function isInk(img) {
+  const c = document.createElement("canvas");
+  c.width = c.height = INK.size;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(img, 0, 0, INK.size, INK.size);
+  const d = x.getImageData(0, 0, INK.size, INK.size).data;   // throws for a picture from elsewhere: not marked
+  let n = 0, chroma = 0, light = 0, mid = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 128) continue;   // see-through
+    const r = d[i], g = d[i + 1], b = d[i + 2], v = (r + g + b) / 3;
+    n++; chroma += Math.max(r, g, b) - Math.min(r, g, b);
+    if (v > 200) light++; else if (v > 60) mid++;
+  }
+  return n > 0 && chroma / n < INK.chroma && light / n > INK.light && mid / n < INK.mid;
+}
+function markInk(doc) {
+  for (const img of doc.images) {
+    const look = () => { try { img.classList.toggle("ink", isInk(img)); } catch {} };
+    if (img.complete && img.naturalWidth) look(); else img.addEventListener("load", look, { once: true });
+  }
+}
+const PREFS = { theme: "auto", font: 100, face: "book", layout: "book" };
+const prefs = Object.assign({}, PREFS, store.get("epubReader:prefs"));
+delete prefs.scroll;
+// "Scroll text" is this device's own (a phone may scroll, the computer turn pages): not in the
+// synced settings
+let scrollPref = store.get("epubReader:scroll") === true;
+// "Bold word starts" (bold.js) likewise: this device's own
+let boldPref = store.get("epubReader:bold") === true;
+const savePrefs = () => { delete prefs.scroll; store.set("epubReader:prefs", prefs); store.set("epubReader:prefsTime", Date.now()); Sync.changed(); };
+// The theme shown: the page (and the phone's status bar, in the colour of the reader's bar), the
+// button's title, and the book's pages. One setting with the catalog (theme.js).
+const AppTheme = window.AppTheme || { stored: () => "light", shown: t => t === "auto" ? "light" : t,
+  next: t => t, label: () => "Theme", paint() {}, watch() {} };
+function applyTheme() {
+  AppTheme.paint(prefs.theme);
+  $("themeBtn").title = AppTheme.label(prefs.theme);
+  $("themeBtn").setAttribute("aria-label", AppTheme.label(prefs.theme));
+  if (rendition && printTheme === null) try { rendition.themes.select(AppTheme.shown(prefs.theme)); } catch {}
+}
+
+let book = null, rendition = null, bookKey = "", tocItems = [], turnPage = null;
+// Addresses into a chapter stay the same with "Bold word starts" (bold.js)
+BoldStarts.patchCfi(ePub.CFI);
+let locationsReady = false;   // positions for the whole book are computed (see prepareLocations)
+let marksKey = "", marks = [];   // bookmarks of the open book: [{id, cfi, text, name, note, time, edited}]
+let bookId = "";   // the book's id in storage and sync: identifier, else title, else file name
+// When the reading place shown was chosen (ms): set by the reader's own moves only. Opening the book,
+// a re-layout or a resize keep it, so a device with an old place never makes it the newest one.
+let placeTime = 0, placeShown = false;   // placeShown: the book is open at its place
+let offerShown = null;   // the action of the "Continue from …" toast (offerPlace)
+
+// ------------------------------------------------------------ opening a book
+
+// From the catalog: reader.html#book=<epub url relative to this page>
+const params = new URLSearchParams(location.hash.slice(1));
+const src = params.get("book");
+// opened from the catalog (a book, or its "Open file": #from=catalog): the way back to it
+if (src || params.get("from") === "catalog") $("back").classList.remove("hidden");
+if (src) {
+  // The catalog lists the books opened last first (app and browser tab): {href from the catalog: time}
+  try {
+    const k = "epubLibrary:opened", m = JSON.parse(localStorage.getItem(k)) || {};
+    m[src.replace(/^(\.\.\/)+/, "")] = Date.now();
+    localStorage.setItem(k, JSON.stringify(m));
+    Sync.changed();
+  } catch {}
+  openFromUrl(src);
+}
+
+async function openFromUrl(url) {
+  const name = decodeURIComponent(url.split("/").pop());
+  $("startTitle").textContent = name;
+  $("startText").textContent = "Opening…";
+  $("pickBtn").classList.add("hidden");
+  const bookUrl = new URL(url, location.href);
+  let error = "";
+  if (bookUrl.protocol !== "file:") {
+    try {
+      const r = await fetch(bookUrl);
+      if (!r.ok) throw new Error(r.status + " " + r.statusText);
+      return openBook(await r.arrayBuffer(), name);
+    } catch (e) { error = e.message; }
+  }
+  // Opened from disk (file://): the browser doesn't let a page read files by itself
+  $("startTitle").textContent = name;
+  $("startText").textContent = "Can't open the book automatically" + (error ? ` (${error})` : "") +
+    ". Choose the file (or drop it here).";
+  if (bookUrl.protocol === "file:") {
+    $("startText").textContent = "The browser doesn't let a page opened from disk open books by itself. " +
+      "Choose the file (or drop it here).";
+    $("startHint").innerHTML = "For one-click reading open the catalog with <b>Open Library</b> " +
+      "(<code>Open Library.bat</code> on Windows, <code>Open Library.sh</code> on Linux) " +
+      "in the folder with index.html.";
+  }
+  $("pickBtn").textContent = "Choose “" + name + "”…";
+  $("pickBtn").classList.remove("hidden");
+}
+
+function openFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => openBook(reader.result, file.name);
+  reader.readAsArrayBuffer(file);
+}
+
+async function openBook(data, fileName) {
+  locationsReady = false;
+  placeShown = false;
+  // Signed in: the newest place, bookmarks and settings from the library first (at most 2 s)
+  const syncing = Sync.signedIn() ? Promise.race([Sync.syncNow({ timeoutMs: 2000 }), new Promise(r => setTimeout(r, 2000))]) : null;
+  hideToast();
+  if (book) { clearSearch(); toggleSearch(false); toggleMarks(false); book.destroy(); $("viewer").replaceChildren(); }
+  $("startTitle").textContent = fileName;
+  $("startText").textContent = "Opening…";
+  $("pickBtn").classList.add("hidden");
+  $("startHint").textContent = "";
+  try {
+    book = ePub(data);
+    await book.ready;
+  } catch (e) {
+    $("startTitle").textContent = "Can't open " + fileName;
+    $("startText").textContent = String(e && e.message || e);
+    $("pickBtn").textContent = "Choose another file…";
+    $("pickBtn").classList.remove("hidden");
+    return;
+  }
+  if (syncing) await syncing;
+  const md = book.packaging.metadata;
+  // The same book gets the same key whether opened from the catalog or picked by hand
+  bookId = md.identifier || md.title || fileName;
+  bookKey = "epubReader:book:" + bookId;
+  anchor = "";
+  marksKey = "epubReader:marks:" + bookId;
+  marks = inBookOrder(store.get(marksKey) || []);   // a sync from the catalog may store them oldest first
+  $("markFilter").value = "";
+  $("marksBtn").disabled = !marks.length;
+  document.title = md.title || fileName;
+  $("title").textContent = [md.title || fileName, md.creator].filter(Boolean).join(" — ");
+
+  makeRendition();
+
+  const saved = store.get(bookKey);
+  placeTime = saved && typeof saved.time === "number" ? saved.time : 0;
+  try { await (saved && saved.cfi ? displayAt(saved.cfi) : atStart()); }
+  catch { await atStart(); }   // saved place is no longer valid
+  placeShown = true;
+  offerPlace();   // a newer place may have come in while the book was being opened
+  $("start").classList.add("hidden");
+  for (const id of ["prev", "next", "smaller", "bigger", "typoBtn", "searchBtn", "markBtn", "printBtn"]) $(id).disabled = false;
+  showTypo();
+
+  book.loaded.navigation.then(nav => {
+    tocItems = [];
+    $("toc").replaceChildren(buildToc(nav.toc));
+    $("tocBtn").disabled = !tocItems.length;
+    markCurrent();
+    renderMarks();   // chapter names are known now
+  });
+  prepareLocations(book, bookId);
+}
+
+// The book on the screen: pages (epub.js's paginated flow) or, with "Scroll text", one ribbon of
+// all the chapters one after another (its scrolled flow with the continuous manager). Switching
+// makes it anew (remakeRendition).
+let quiet = false;   // opening at the start: not a move of the reader's
+let scrollMode = false;   // the rendition on the screen scrolls (scrollPref when it was made)
+const atStart = async () => { quiet = true; try { await rendition.display(); } finally { quiet = false; } };
+// The book's own content hooks before any rendition: each rendition adds its own there and
+// destroy() leaves them, so a new one starts from these (no dead hooks after mode switches)
+let bookHooks = null;
+function makeRendition() {
+  const hooks = book.spine.hooks.content.hooks;
+  if (bookHooks) hooks.splice(0, hooks.length, ...bookHooks); else bookHooks = hooks.slice();
+  scrollMode = scrollPref;
+  rendition = book.renderTo("viewer", scrollMode
+    ? { width: "100%", height: "100%", flow: "scrolled", manager: "continuous", spread: "none", allowScriptedContent: false }
+    : { width: "100%", height: "100%", spread: "auto", allowScriptedContent: false });
+  for (const t of Object.keys(THEME_CSS)) rendition.themes.register(t, THEME_CSS[t]);
+  rendition.themes.register("paper", { "body.paper": { color: "#000 !important", background: "#fff !important" } });
+  rendition.themes.select(AppTheme.shown(prefs.theme));
+  rendition.themes.fontSize(prefs.font + "%");
+  rendition.hooks.content.register(contents => {
+    applyTypo(contents.document);
+    markInk(contents.document);
+    contents.document.addEventListener("wheel", onWheel, { passive: false });
+    // Taps on the text are heard here, not through epub.js: it listens passively, so the browser
+    // would ignore "this tap is the reader's" and act on it too (Chrome's "Touch to Search" sheet)
+    contents.document.addEventListener("touchstart", touchStart, { passive: true });
+    contents.document.addEventListener("touchmove", touchMove, { passive: true });
+    contents.document.addEventListener("touchend", touchEnd, { passive: false });
+    // The chapter grew or shrank after it was shown (a font or a picture loaded late): page numbers
+    // anew; scrolling, the reading place back to the top (unless the reader is scrolling)
+    let t = 0;
+    contents.on("resize", () => { clearTimeout(t); t = setTimeout(() => {
+      if (settling || !rendition.getContents().includes(contents)) return;
+      // (its chapter unloaded meanwhile, the text above having grown: the whole way there)
+      if (scrollMode && !readerScrolling && anchor && !scrollToPlace(anchor)) { displayAt(anchor); return; }
+      rendition.reportLocation();
+    }, 100); });
+  });
+  const r = rendition;
+  if (scrollMode) r.once("attached", () => watchScroll(r));   // its container is there then
+  else r.started.then(() => keepOldPageUntilNewIsReady(r));
+  // Window resized: back to the reading place, not to the start of the page shown (see displayAt)
+  rendition.onResized = function (size, cfi) {
+    this.emit("resized", { width: size.width, height: size.height }, cfi);
+    if (this.location && this.location.start) displayAt(scrollMode ? anchor || cfi : cfi || anchor || this.location.start.cfi);
+  };
+  // The reader's own moves (page turns any way: buttons, keys, swipes, wheel; contents, search,
+  // slider) set the reading place and stop displayAt's second jump. displayAt itself uses the
+  // originals (turnPage), so a re-layout never moves the reading place.
+  const next = rendition.next.bind(rendition), prev = rendition.prev.bind(rendition);
+  turnPage = { next, display: rendition.display.bind(rendition),
+    // Back into the chapter before: epub.js goes to its last page before the chapter is fully
+    // laid out (fonts, pictures); it then grows and that page is no longer the last. Go on to it.
+    prev: async () => {
+      const before = here();
+      await prev();
+      const after = here();
+      if (!before || !after || after.start.index === before.start.index) return;
+      await layoutSettled();
+      for (let i = 0, k = pagesToChapterEnd(); i < Math.min(k, 50); i++) await next();
+    } };
+  const byReader = f => async (...a) => {
+    moved = true;
+    setBars(false);   // after any move the text is read again, without the bars
+    const r = rendition, res = await f(...a);
+    if (r !== rendition) return res;   // the mode switched meanwhile: the new one keeps the place
+    const loc = here();
+    if (loc) {
+      if (scrollMode) anchor = firstShown() || loc.start.cfi;   // the text now at the top
+      else {
+        // epub.js may give the start of a paragraph begun on the page before; then find the page's first word
+        const off = pagesFromShown(loc.start.cfi);
+        anchor = off === null || off === 0 ? loc.start.cfi : firstOnShownPage() || loc.start.cfi;
+      }
+      savePlace(!quiet);
+    }
+    return res;
+  };
+  rendition.next = byReader(turnPage.next);
+  rendition.prev = byReader(turnPage.prev);
+  // A place in the book (search match, slider, saved place) is checked to be on the page shown
+  // (again once the chapter is laid out: a font still loading moves the text)
+  rendition.display = byReader(async t => {
+    if (scrollMode) {   // a place, or a chapter from the contents: at the top of the screen
+      await placeAt(t);
+      const seq = readerScrolls;
+      await layoutSettled();
+      if (seq === readerScrolls && r === rendition) scrollToPlace(t);
+      return;
+    }
+    if (!(typeof t === "string" && t.startsWith("epubcfi("))) return turnPage.display(t);
+    await placeAt(t);
+    const shown = here() && here().start.cfi;
+    await layoutSettled();
+    if (here() && here().start.cfi === shown && pagesFromShown(t)) await placeAt(t);
+  });
+  rendition.on("relocated", onRelocated);
+  rendition.on("click", () => { toggleTypo(false); toggleAcct(false); });
+  rendition.on("keydown", onKey);
+}
+// "Scroll text" switched (here or on another device of the kind): the book anew, at the same place
+async function remakeRendition() {
+  if (!rendition || scrollMode === scrollPref) return;
+  const at = anchor;
+  ++placing; settling = false;   // a placing still going on in the old one stops there
+  rendition.destroy();
+  $("viewer").replaceChildren();
+  makeRendition();
+  for (const h of hits) setHighlight(h, h === hits[hitIdx] ? HL_CURRENT : HL_STYLE);
+  try { await (at ? displayAt(at) : atStart()); } catch { await atStart(); }
+}
+
+// ------------------------------------------------------------ positions across the book
+
+// The slider and all % need positions for the WHOLE book. epub.js fills them in gradually
+// (a big book takes a minute or more), so until generate() finishes they must not be used:
+// a half-filled list gives wrong % and sends the slider to wrong places.
+// Finished positions are cached, so the next opening of the book is instant.
+const LOC_CHARS = 1600;
+const LOC_PREFIX = "epubReader:loc:";
+const LOC_CACHE_MAX = 2_000_000;   // characters in localStorage for all cached books together
+
+function locKey(id) { return LOC_PREFIX + LOC_CHARS + ":" + book.spine.spineItems.length + ":" + id; }
+
+function loadCachedLocations(key) {
+  try {
+    const json = localStorage.getItem(key);
+    if (!json) return false;
+    book.locations.load(json);
+    if (!book.locations.length()) return false;
+    store.set(LOC_PREFIX + "used:" + key, Date.now());   // for "least recently used" cleanup
+    return true;
+  } catch { return false; }
+}
+
+function saveLocations(key) {
+  try {
+    const json = book.locations.save();
+    if (json.length > LOC_CACHE_MAX) return;
+    // Drop the least recently used cached books until this one fits
+    const cached = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith(LOC_PREFIX) && !k.startsWith(LOC_PREFIX + "used:") && k !== key)
+        cached.push({ k, size: (localStorage.getItem(k) || "").length, used: store.get(LOC_PREFIX + "used:" + k) || 0 });
+    }
+    cached.sort((a, b) => a.used - b.used);
+    let total = cached.reduce((n, c) => n + c.size, 0) + json.length;
+    while (total > LOC_CACHE_MAX && cached.length) {
+      const c = cached.shift();
+      localStorage.removeItem(c.k); localStorage.removeItem(LOC_PREFIX + "used:" + c.k);
+      total -= c.size;
+    }
+    localStorage.setItem(key, json);
+    store.set(LOC_PREFIX + "used:" + key, Date.now());
+  } catch {}   // storage full or blocked: it will just be computed again next time
+}
+
+function showNavLoading(on, frac = 0) {
+  $("seek").classList.toggle("hidden", on);
+  $("navLoad").classList.toggle("hidden", !on);
+  if (!on) return;
+  const p = Math.max(2, Math.min(99, Math.round(frac * 100)));
+  $("navTrack").style.setProperty("--p", p + "%");
+  $("navLoad").setAttribute("aria-valuenow", p);
+  $("navPct").textContent = p + "%";
+  $("pct").textContent = "";
+}
+
+// How far generate() has got: the section of the last position found so far
+function locationsProgress(b) {
+  const list = b.locations._locations || [];
+  if (!list.length) return 0;
+  try { return (new ePub.CFI(list[list.length - 1]).spinePos + 1) / b.spine.spineItems.length; }
+  catch { return 0; }
+}
+
+function prepareLocations(b, id) {
+  locationsReady = false;
+  const key = locKey(id);
+  const done = () => {
+    if (b !== book) return;   // another book was opened meanwhile
+    locationsReady = true;
+    showNavLoading(false);
+    onRelocated(rendition.currentLocation());
+    renderMarks();
+    if (hits.length) for (const h of hits) h.a.querySelector("small").textContent =
+      Math.round(book.locations.percentageFromCfi(h.cfi) * 100) + "%";
+  };
+  if (loadCachedLocations(key)) return done();
+  showNavLoading(true, 0);
+  const timer = setInterval(() => {
+    if (b !== book || locationsReady) return clearInterval(timer);
+    showNavLoading(true, locationsProgress(b));
+  }, 500);
+  b.locations.generate(LOC_CHARS).then(() => {
+    clearInterval(timer);
+    if (b !== book) return;
+    saveLocations(key);
+    done();
+  });
+}
+
+// ------------------------------------------------------------ table of contents
+
+function buildToc(items) {
+  const ul = document.createElement("ul");
+  for (const item of items) {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.textContent = item.label.trim();
+    a.href = "#";
+    a.onclick = e => {
+      e.preventDefault();
+      toggleToc(false);
+      rendition.display(item.href).catch(() => rendition.display(item.href.split("#")[0]));
+    };
+    tocItems.push({ a, href: item.href.split("#")[0] });
+    li.append(a);
+    if (item.subitems && item.subitems.length) li.append(buildToc(item.subitems));
+    ul.append(li);
+  }
+  return ul;
+}
+
+const sameFile = (a, b) => a && b && (a === b || a.endsWith("/" + b) || b.endsWith("/" + a));
+
+function markCurrent() {
+  const loc = rendition && rendition.currentLocation();
+  const href = loc && loc.start && loc.start.href;
+  let current = null;
+  for (const t of tocItems) {
+    t.a.classList.remove("current");
+    if (!current && sameFile(t.href, href)) current = t;
+  }
+  if (current) current.a.classList.add("current");
+  $("chapter").textContent = current ? current.a.textContent : "";
+}
+
+function toggleToc(open = !$("toc").classList.contains("open")) {
+  $("toc").classList.toggle("open", open);
+  $("tocBtn").classList.toggle("active", open);
+  if (open) {
+    toggleTypo(false); toggleAcct(false); setBars(false);
+    const cur = $("toc").querySelector(".current");
+    if (cur) cur.scrollIntoView({ block: "center" });
+  }
+}
+
+// ------------------------------------------------------------ position & progress
+
+// Going to the next / previous chapter, epub.js removes the old chapter first and shows the new one
+// once it is laid out: the page goes blank for a moment, and the text jumps when its font arrives.
+// Instead the old page stays on screen, frozen in place, until the new one is ready.
+// Phones draw a page some frames after it is shown, and Chrome doesn't draw what is fully covered:
+// so the frozen page is very slightly see-through (the new one gets drawn under it) and stays a few
+// frames longer. It then goes at once: fading it out would show both pages over each other.
+function keepOldPageUntilNewIsReady(r) {
+  const mgr = r.manager, clear = mgr && mgr.clear;
+  if (!clear) return;
+  let frozen = [], timer = 0;
+  const drop = () => { clearTimeout(timer); for (const v of frozen) { try { v.destroy(); } catch {} v.element.remove(); } frozen = []; };
+  const frames = n => new Promise(ok => { const step = () => --n > 0 ? requestAnimationFrame(step) : ok(); requestAnimationFrame(step); });
+  mgr.clear = function () {
+    drop();
+    if (!this.views || !Array.isArray(this.views._views)) return clear.call(this);   // other epub.js version: as is
+    const box = this.container && this.container.getBoundingClientRect();
+    const old = this.views._views.filter(v => v.displayed && v.element);
+    if (!box || !old.length) return clear.call(this);
+    for (const v of old) {
+      const e = v.element.getBoundingClientRect();
+      Object.assign(v.element.style, {
+        position: "fixed", zIndex: 5, pointerEvents: "none", margin: 0, opacity: 0.99,
+        left: e.left + "px", top: e.top + "px", width: e.width + "px", height: e.height + "px",
+        clipPath: `inset(${box.top - e.top}px ${e.right - box.right}px ${e.bottom - box.bottom}px ${box.left - e.left}px)`,
+      });
+    }
+    this.views._views = this.views._views.filter(v => !old.includes(v));   // the manager forgets them...
+    this.views.length = this.views._views.length;
+    frozen = old;                                                            // ...they go when the new page is up
+    timer = setTimeout(drop, 1500);
+    return clear.call(this);
+  };
+  // Back into the previous chapter, epub.js shows its last page and then, whenever that chapter's
+  // width changes (its fonts or pictures arrive late, as on phones), moves by the whole change, to
+  // stay on the last page. Right after the jump that is right; once the reader has turned a page
+  // it throws them back to where they were. So it only works until the next page turn.
+  const counter = mgr.counter, prev = mgr.prev, next = mgr.next;
+  let justCameBack = false;
+  if (counter && prev && next) {
+    mgr.counter = function () { if (justCameBack) return counter.apply(this, arguments); };
+    mgr.prev = function () {
+      justCameBack = false;
+      const first = this.views && this.views.first && this.views.first();
+      const res = prev.apply(this, arguments);
+      const now = this.views && this.views.first && this.views.first();
+      justCameBack = !!(now && now !== first);   // a new chapter was put in front
+      return res;
+    };
+  }
+  // Forward in the chapter: epub.js turns the page while "scrollLeft + width + page <= scrollWidth",
+  // with no room at all on the page before the last. Phones with a fractional pixel ratio snap
+  // scrolling to device pixels, scrollLeft reads a fraction past the page (9700.19 for 9700), and the
+  // chapter's last page was skipped for the next chapter. So count in whole pages here.
+  if (next) mgr.next = function () {
+    justCameBack = false;
+    const c = this.container, d = this.layout && this.layout.delta, dir = this.settings.direction;
+    if (this.isPaginated && this.settings.axis === "horizontal" && (!dir || dir === "ltr") && d && c && this.views.length) {
+      const at = Math.round(c.scrollLeft / d) * d;   // the page shown, where it really starts
+      if (at + d + c.offsetWidth <= c.scrollWidth + 1) { this.scrollLeft = at; this.scrollTo(at + d, 0, true); return; }
+    }
+    return next.apply(this, arguments);
+  };
+
+  r.on("relocated", () => {
+    if (!frozen.length) return;
+    const docs = r.getContents().map(c => c.document && c.document.fonts && c.document.fonts.ready);
+    Promise.race([Promise.all(docs), new Promise(ok => setTimeout(ok, 400))])
+      .then(() => frames(6)).then(drop);
+  });
+}
+
+// ------------------------------------------------------------ print
+
+// Print exactly what is on the screen, like a picture of it: the open pages, nothing else (no bars,
+// no buttons), made to fit an A4 sheet. Works for the Print button, Ctrl+P and the browser's menu.
+// The page is printed black on white whatever the theme, so the paper doesn't come out dark.
+let printTheme = null;
+const printPage = document.createElement("style");
+document.head.append(printPage);
+addEventListener("beforeprint", () => {
+  if (!rendition) { printPage.textContent = ""; return; }
+  const r = $("viewer").getBoundingClientRect();
+  const landscape = r.width >= r.height;
+  const mm = 96 / 25.4, w = (landscape ? 277 : 190) * mm, h = (landscape ? 190 : 277) * mm;   // A4 minus 10 mm margins
+  const k = Math.min(w / r.width, h / r.height);
+  printPage.textContent = `
+    @page { size: A4 ${landscape ? "landscape" : "portrait"}; margin: 10mm; }
+    @media print {
+      #stage { width: ${w}px !important; height: ${r.height * k}px !important; overflow: hidden !important; }
+      #viewer { flex: none !important; margin: 0 0 0 ${(w - r.width * k) / 2}px !important;
+                width: ${r.width}px !important; height: ${r.height}px !important;
+                transform: scale(${k.toFixed(4)}); transform-origin: 0 0; }
+    }`;
+  printTheme = true;
+  rendition.themes.select("paper");
+});
+addEventListener("afterprint", () => {
+  const was = printTheme;
+  printTheme = null;
+  if (was) applyTheme();
+});
+const printPages = () => { if (rendition) print(); };
+$("printBtn").onclick = () => printPages();
+
+// Go to a saved place (where reading stopped, a bookmark).
+// The page is laid out at once, while the chosen font (or the book's own) is still loading and
+// before pictures know their size; when they arrive the text flows anew, but epub.js stays on the
+// same page number, so the place drifts a page or more away, and that wrong page was saved: each
+// return went further back. So: go there, wait until fonts and pictures are in, go there again
+// (unless the reader turned the page meanwhile), and only then save the place.
+// The same happens whenever the page is laid out anew: the window changes size (on a phone the
+// browser's address bar hides and shows), the font or its size changes. epub.js then goes to the
+// start of the page shown, a little before the reading place, and each time a bit further back.
+// So the reading place (anchor) is kept apart: set by the reader's own moves, never by a re-layout,
+// and every re-layout goes back to it.
+let settling = false, moved = false;   // moved: the reader turned a page while we were waiting
+let anchor = "", placing = 0;   // placing: the latest displayAt (resizes come in bursts)
+async function displayAt(cfi, deliberate = false) {   // deliberate: the reader chose it (a bookmark)
+  const my = ++placing;
+  settling = true; moved = false;
+  anchor = cfi;
+  try {
+    await placeAt(cfi, my);
+    await layoutSettled();
+    if (!moved && my === placing) await placeAt(cfi, my);
+  } finally { if (my === placing) settling = false; }
+  if (my === placing && !moved) savePlace(deliberate);
+}
+// The place must be on the page shown. epub.js sometimes stops a page short of it; where the text
+// really is tells (its page end, loc.end, is not exact: on a one-page chapter it can come before
+// the last words). Without that, compare with the page end.
+async function placeAt(cfi, my) {
+  await turnPage.display(cfi);
+  if (my !== undefined && my !== placing) return;   // a newer placing has started: its moves count
+  const mine = () => my === undefined || my === placing;
+  if (scrollMode) {
+    // epub.js unloads chapters away from the screen while it adds the ones around: if the place's
+    // chapter isn't laid out right then, go there again
+    for (let i = 1; i <= 4 && mine() && !scrollToPlace(cfi); i++) {
+      await new Promise(r => setTimeout(r, 100 * i));
+      if (mine() && !scrollToPlace(cfi)) await turnPage.display(cfi); else break;
+    }
+    return;
+  }
+  let shift = pagesFromShown(cfi);
+  if (shift === null) {
+    const loc = here();
+    shift = loc && !loc.atEnd && new ePub.CFI().compare(cfi, loc.end.cfi) > 0 ? 1 : 0;
+  }
+  for (let i = 0; i < Math.min(shift, 3) && mine(); i++) await turnPage.next();
+  for (let i = 0; i < Math.min(-shift, 3) && mine(); i++) await turnPage.prev();
+}
+// The page shown, as a column of the chapter's document; null where pages are not columns
+function shownColumn() {
+  const m = rendition.manager, v = m.views.first(), delta = m.layout.delta;
+  if (!v || !delta || m.settings.direction === "rtl" || m.settings.axis !== "horizontal") return null;
+  return { m, v, delta, doc: v.contents.document, col: Math.round((m.container.scrollLeft - v.element.offsetLeft) / delta) };
+}
+function pagesToChapterEnd() {
+  const s = shownColumn();
+  return s ? Math.round(s.v.element.offsetWidth / s.delta) - 1 - s.col : 0;
+}
+// The first word on the page shown, as a place (null if the page has no text)
+function firstOnShownPage() {
+  try {
+    const s = shownColumn();
+    if (!s) return null;
+    const r = s.doc.createRange();
+    // page of the first visible character at or after offset i of text node n (-1: none)
+    const pageAt = (n, i) => {
+      r.setStart(n, i); r.setEnd(n, n.length);
+      const b = [...r.getClientRects()].find(x => x.width || x.height);
+      return b ? Math.floor((b.left + 1) / s.delta) : -1;
+    };
+    const w = s.doc.createTreeWalker(s.doc.body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode()); ) {
+      if (!n.nodeValue.trim()) continue;
+      const first = pageAt(n, 0);
+      if (first > s.col) return null;          // the page has no text of its own
+      if (first < 0) continue;
+      // does the node reach this page? (its last character)
+      r.setStart(n, 0); r.setEnd(n, n.length);
+      const rects = [...r.getClientRects()].filter(x => x.width || x.height);
+      if (!rects.length || Math.floor((rects[rects.length - 1].left + 1) / s.delta) < s.col) continue;
+      let a = 0, b = n.length - 1;           // first offset whose text is on this page
+      while (a < b) { const mid = (a + b) >> 1; if (pageAt(n, mid) >= s.col) b = mid; else a = mid + 1; }
+      r.setStart(n, a); r.collapse(true);
+      return s.v.contents.cfiFromRange(r);
+    }
+  } catch {}
+  return null;
+}
+// How many pages after the one shown the place is (before it: negative); null if it can't be told
+function pagesFromShown(cfi) {
+  try {
+    const s = shownColumn();
+    const r = s && rendition.getRange(cfi);
+    if (!r || r.startContainer.ownerDocument !== s.doc) return null;
+    const n = r.startContainer;
+    if (n.nodeType === 3) r.setEnd(n, n.length);   // the text from the place on
+    else if (n.childNodes[r.startOffset]) r.selectNode(n.childNodes[r.startOffset]);
+    const b = [...r.getClientRects()].find(x => x.width || x.height);
+    return b ? Math.floor((b.left + 1) / s.delta) - s.col : null;
+  } catch { return null; }
+}
+function layoutSettled() {   // every chapter on the screen (one when paged, a few when scrolling)
+  const docs = rendition.getContents().map(c => c.document).filter(Boolean);
+  if (!docs.length) return Promise.resolve();
+  const loaded = el => new Promise(r => { el.addEventListener("load", r, { once: true }); el.addEventListener("error", r, { once: true }); });
+  const waits = [];
+  for (const doc of docs) {
+    const link = doc.getElementById("readerFonts");
+    waits.push((link && !link.sheet ? loaded(link) : Promise.resolve()).then(() => {
+      const face = FACES[prefs.face];
+      const loads = face ? ["", "italic ", "bold ", "italic bold "].map(v =>
+        doc.fonts.load(v + "16px " + face.stack.split(",")[0], "Аа Aa").catch(() => {})) : [];
+      return Promise.all(loads).then(() => doc.fonts.ready);
+    }));
+    waits.push(...[...doc.images].filter(i => !i.complete).map(loaded));
+  }
+  const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return Promise.race([Promise.all(waits).then(frames),
+                       new Promise(r => setTimeout(r, 4000))]);
+}
+
+// ------------------------------------------------------------ scrolling ("Scroll text")
+
+// The reading place is the first text at the top of the scroll area. Chapters are iframes one
+// under another in epub.js's container, which is what scrolls.
+const scroller = () => rendition && rendition.manager && rendition.manager.container;
+function shownViews() {
+  const m = rendition.manager, all = m.views && (m.views._views || (m.views.all && m.views.all())) || [];
+  return all.filter(v => v.displayed && v.contents && v.iframe);
+}
+// Text nodes of a chapter, in order (kept with the document; made anew when "Bold word starts"
+// has cut or joined them)
+function textNodes(doc) {
+  if (!doc.__textNodes || doc.__textNodesStamp !== BoldStarts.stamp(doc)) {
+    doc.__textNodesStamp = BoldStarts.stamp(doc);
+    const list = [], w = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode()); ) if (n.nodeValue.trim()) list.push(n);
+    doc.__textNodes = list;
+  }
+  return doc.__textNodes;
+}
+const boxes = r => [...r.getClientRects()].filter(b => b.width > 0 && b.height > 0);
+// The first character of a chapter whose box starts at or below y (its document's coordinates),
+// moved on to the start of a word. null: none.
+function textBelow(doc, y) {
+  const nodes = textNodes(doc), r = doc.createRange();
+  const nodeBoxes = n => { r.selectNodeContents(n); return boxes(r); };
+  // the first node that ends below y (nodes are one under another in a column)
+  let a = 0, b = nodes.length;
+  while (a < b) {
+    const mid = (a + b) >> 1;
+    let k = mid, bx;
+    while (k < b && !(bx = nodeBoxes(nodes[k])).length) k++;   // hidden text: the next one tells
+    if (k < b && bx[bx.length - 1].bottom > y) b = mid; else a = k + 1;
+  }
+  const charBox = (n, i) => { r.setStart(n, i); r.setEnd(n, i + 1); return boxes(r)[0]; };
+  for (let j = a; j < nodes.length && j < a + 50; j++) {
+    const n = nodes[j], s = n.nodeValue;
+    if (!nodeBoxes(n).length) continue;
+    // the first character at or below y (a space tells by the letter after it: spaces at a line's
+    // end have no box)
+    const below = i => {
+      while (i < s.length && /\s/.test(s[i])) i++;
+      const c = i < s.length && charBox(n, i);
+      return !!c && c.top >= y - 1;
+    };
+    let lo = 0, hi = s.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (below(mid)) hi = mid; else lo = mid + 1; }
+    let i = lo;
+    if (i > 0 && i < s.length && !/\s/.test(s[i - 1])) while (i < s.length && !/\s/.test(s[i])) i++;   // a word begun on the line above
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i < s.length && charBox(n, i)) return { node: n, offset: i, box: charBox(n, i) };
+  }
+  return null;
+}
+function cfiAt(v, node, offset) {
+  const r = v.contents.document.createRange();
+  r.setStart(node, offset); r.collapse(true);
+  return v.contents.cfiFromRange(r);
+}
+// The place of the first text at the top of the screen (its line whole)
+function firstShown() {
+  try {
+    const c = scroller(), box = c.getBoundingClientRect();
+    for (const v of shownViews().sort((x, y) => x.iframe.getBoundingClientRect().top - y.iframe.getBoundingClientRect().top)) {
+      const fr = v.iframe.getBoundingClientRect();
+      if (fr.bottom <= box.top + 1 || fr.top >= box.bottom) continue;
+      const t = textBelow(v.contents.document, box.top - fr.top);
+      if (t && t.box.top + fr.top >= box.bottom) return null;   // no text on the screen
+      if (t) return cfiAt(v, t.node, t.offset);
+    }
+  } catch {}
+  return null;
+}
+// Scroll so the place (a cfi, or a chapter / an anchor in it from the contents) is at the top.
+// false: its chapter is not laid out now
+function scrollToPlace(target) {
+  const c = scroller();
+  if (!c || !target) return true;
+  try {
+    let y;
+    if (typeof target === "string" && target.startsWith("epubcfi(")) {
+      const at = placeBox(target);
+      if (!at) return false;
+      y = at.y;
+    } else {
+      const section = book.spine.get(target);
+      const v = section && shownViews().find(v => v.section.index === section.index);
+      if (!v) return false;
+      const id = String(target).split("#")[1], el = id && v.contents.document.getElementById(id);
+      y = v.iframe.getBoundingClientRect().top + (el ? el.getBoundingClientRect().top : 0);
+    }
+    y -= c.getBoundingClientRect().top;
+    if (Math.abs(y - 1) >= 1) c.scrollTop += Math.round(y - 1);   // 1px of air above the letters
+    return true;
+  } catch { return true; }   // a place that can't be found: nothing to do
+}
+// Scrolls of the reader's own (finger, wheel, touchpad, scrollbar, keys) move the reading place:
+// once the scrolling stops, the text at the top is the place, saved as a deliberate move. Scrolls
+// of epub.js and of displayAt (opening, re-layout, a chapter added above) are not the reader's.
+let readerInputAt = 0, readerScrolling = false, readerScrolls = 0, scrollStop = 0, scrollbarHeld = false;
+const readerInput = () => { readerInputAt = Date.now(); };
+addEventListener("mouseup", () => { scrollbarHeld = false; });
+function watchScroll(r) {
+  const c = r.manager && r.manager.container;
+  if (!c) return;
+  c.addEventListener("mousedown", e => { if (e.target === c) { scrollbarHeld = true; readerInput(); } });
+  c.addEventListener("scroll", () => {
+    if (r !== rendition) return;
+    if (!readerScrolling && (scrollbarHeld || Date.now() - readerInputAt < 1000)) { readerScrolling = true; setBars(false); }
+    if (!readerScrolling) return;
+    readerScrolls++;
+    moved = true;   // a placing going on (a font change, opening) leaves the text where the reader took it
+    clearTimeout(scrollStop);
+    scrollStop = setTimeout(scrollEnded, 400);
+  }, { passive: true });
+}
+function scrollEnded() {
+  // still placing, or the scrollbar still held: once that is over
+  if (settling || scrollbarHeld) { scrollStop = setTimeout(scrollEnded, 300); return; }
+  readerScrolling = false;
+  if (!scrollMode) return;
+  const loc = here(), top = firstShown() || loc && loc.start.cfi;   // no text on the screen (a picture): epub.js's place
+  if (!top || top === anchor) return;
+  // the reading place is still on the top line (it may sit mid-line after a re-layout): not moved
+  if (anchor && sameTopLine(anchor, top)) return;
+  anchor = top;
+  savePlace(true);
+  updateMarkUi();
+}
+// Where a place is on the screen now: the top of its letter and its height (null: not laid out)
+function placeBox(cfi) {
+  try {
+    const r = rendition.getRange(cfi), n = r && r.startContainer;
+    if (!n) return null;
+    const v = shownViews().find(v => v.contents.document === n.ownerDocument);
+    if (!v) return null;
+    if (n.nodeType === 3) {   // the first letter at or after the place
+      let i = r.startOffset;
+      while (i < n.length - 1 && /\s/.test(n.nodeValue[i])) i++;
+      r.setStart(n, i); r.setEnd(n, Math.min(n.length, i + 1));
+    } else if (n.childNodes[r.startOffset]) r.selectNode(n.childNodes[r.startOffset]);
+    const bx = boxes(r)[0] || r.getBoundingClientRect();
+    return { y: bx.top + v.iframe.getBoundingClientRect().top, h: bx.height };
+  } catch { return null; }
+}
+function sameTopLine(a, b) {
+  const x = placeBox(a), y = placeBox(b);
+  return !!x && !!y && Math.abs(x.y - y.y) < Math.max(4, y.h / 2);
+}
+// Scrolling: is a place above the screen (-1), on it (0) or below it (1)? By where it really is:
+// epub.js's cfis don't always compare in reading order within a paragraph.
+function sideOfScreen(cfi) {
+  const box = scroller().getBoundingClientRect(), at = placeBox(cfi);
+  if (at) return at.y + Math.max(at.h, 1) <= box.top ? -1 : at.y >= box.bottom ? 1 : 0;
+  let spine = -1;
+  try { spine = new ePub.CFI(cfi).spinePos; } catch {}
+  const shown = shownViews().map(v => v.index);
+  return shown.length && spine > Math.max(...shown) ? 1 : -1;   // a chapter not laid out now
+}
+// Home / End: to the start / the end of the chapter at the top of the screen (the rest of the book
+// is not laid out, so the ribbon has no real start or end to go to)
+function scrollChapter(dir) {
+  const c = scroller();
+  if (!c) return;
+  const box = c.getBoundingClientRect();
+  const v = shownViews().find(v => v.iframe.getBoundingClientRect().bottom > box.top + 1);
+  if (!v) return;
+  const fr = v.iframe.getBoundingClientRect();
+  readerInput();
+  c.scrollTo({ top: c.scrollTop + (dir < 0 ? fr.top - box.top : Math.max(fr.bottom - box.bottom, 0)) });
+}
+// A key, a button: scroll by lines or by a screen less a line (the line at the bottom comes to the top)
+function scrollText(dir, screen = true) {
+  const c = scroller();
+  if (!c) return;
+  const line = Math.round(16 * prefs.font / 100 * 1.6);
+  readerInput();
+  c.scrollBy({ top: dir * (screen ? c.clientHeight - line : 2 * line), behavior: "smooth" });
+}
+
+// What is saved is the reading place (anchor), not the start of the page shown.
+// deliberate: the reader moved (page turn, contents, search, slider, bookmark): the place is new.
+// Otherwise (opening, re-layout) it keeps the time it had, and a newer place that came from another
+// device is left alone: the reader is asked about it (offerPlace).
+function savePlace(deliberate = false) {
+  if (settling || !anchor) return;
+  const old = store.get(bookKey);
+  if (deliberate) {
+    placeTime = Date.now();
+    if (offerShown && toastAction === offerShown) hideToast();   // the reader went on here: the offer is old
+  }
+  else if (old && old.time > placeTime) return;
+  const pct = locationsReady ? book.locations.percentageFromCfi(anchor) : null;
+  const place = { cfi: anchor, pct, title: document.title, time: placeTime };
+  if (JSON.stringify(old) === JSON.stringify(place)) return;
+  store.set(bookKey, place);
+  Sync.changed();
+}
+
+function onRelocated(loc) {
+  if (!loc || !loc.start) return;
+  const pct = locationsReady ? book.locations.percentageFromCfi(loc.start.cfi) : null;
+  savePlace();
+  const d = loc.start.displayed;
+  // Phones, tablets: numbers only ("10/30" and "43/560 2%"); with a mouse, with words
+  const bare = touchUi.matches;
+  // Scrolling there are no pages: % of the book only
+  $("where").textContent = d && d.total && !scrollMode ? `${d.page}/${d.total}` + (bare ? "" : " in chapter") : "";
+  if (locationsReady) {   // else: progress text
+    const total = scrollMode ? 0 : bookPages(loc), page = Math.min(total, Math.round(pct * total) + 1);
+    $("pct").textContent = (total ? (bare ? `${page}/${total} ` : `p. ${page} of ${total} · `) : "")
+                           + Math.round(pct * 100) + "%";
+  }
+  if (pct != null && !seeking) setSeek(pct);
+  $("seek").disabled = pct == null;   // enabled once page positions are computed
+  $("prev").disabled = !!loc.atStart;
+  $("next").disabled = !!loc.atEnd;
+  markCurrent();
+  updateMarkUi();
+}
+
+// Pages in the whole book, as on this screen with these text settings. Laying out every chapter
+// would take long, so it is estimated: the book's length in characters (from the positions computed
+// for the slider, LOC_CHARS each) over the characters a page holds in the chapters read so far.
+// Short chapters (title pages) don't count; any change of size, font or screen starts over.
+const pageStats = new Map();   // spine index → { chars, pages }
+let pageStatsKey = "";
+function bookPages(loc) {
+  const key = [prefs.font, prefs.face, prefs.layout, innerWidth, innerHeight].join();
+  if (key !== pageStatsKey) { pageStats.clear(); pageStatsKey = key; }
+  const d = loc.start.displayed, c = rendition.getContents()[0];
+  if (d && d.total >= 3 && c && c.document && c.document.body)
+    pageStats.set(loc.start.index, { chars: c.document.body.textContent.replace(/\s+/g, " ").trim().length, pages: d.total });
+  let chars = 0, pages = 0;
+  for (const st of pageStats.values()) { chars += st.chars; pages += st.pages; }
+  if (!pages || !chars) return 0;
+  return Math.max(1, Math.round(book.locations.total * LOC_CHARS / (chars / pages)));
+}
+
+// Slider: drag to preview where you'll land, release to go there
+let seeking = false;
+function setSeek(frac) {
+  $("seek").value = Math.round(frac * 1000);
+  $("seek").style.setProperty("--p", (frac * 100).toFixed(1) + "%");
+}
+function chapterAt(cfi) {
+  const item = book.spine.get(cfi);
+  const t = item && tocItems.find(t => sameFile(t.href, item.href));
+  return t ? t.a.textContent : "";
+}
+$("seek").addEventListener("input", () => {
+  seeking = true;
+  const frac = $("seek").value / 1000;
+  setSeek(frac);
+  const ch = chapterAt(book.locations.cfiFromPercentage(frac));
+  $("where").textContent = "→ " + Math.round(frac * 100) + "%" + (ch ? " · " + ch : "");
+});
+$("seek").addEventListener("change", () => {
+  const frac = $("seek").value / 1000;
+  rendition.display(book.locations.cfiFromPercentage(frac)).finally(() => { seeking = false; });
+});
+
+// ------------------------------------------------------------ search in the book
+
+// Matching ignores case, treats ё as е and any run of whitespace as one space.
+// Text is searched across tags (a phrase may span <i>, <b>, …); a paragraph break counts as a space.
+const BLOCK_TAGS = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "DT", "DD", "TD", "TH",
+  "BLOCKQUOTE", "PRE", "SECTION", "ARTICLE", "ASIDE", "HEADER", "FOOTER", "FIGCAPTION", "TR", "BODY",
+  "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "td", "th",
+  "blockquote", "pre", "section", "article", "aside", "header", "footer", "figcaption", "tr", "body"]);
+const MAX_HITS = 2000;
+const HL_STYLE = { fill: "#ffd54a", "fill-opacity": "0.45", "mix-blend-mode": "multiply" };
+const HL_CURRENT = { fill: "#ff8a00", "fill-opacity": "0.55", "mix-blend-mode": "multiply" };
+
+function normChar(c) {
+  if (/\s/.test(c)) return " ";
+  const l = c.toLowerCase();
+  if (l.length !== 1) return c;
+  return l === "ё" ? "е" : l;
+}
+const normQuery = s => Array.from(s.trim(), normChar).join("").replace(/ +/g, " ");
+// Same rules char by char, keeping the length, so positions found in it are positions in s
+const normSame = s => s.split("").map(normChar).join("");
+
+// Put text into el with every occurrence of the needles (already normalized) in <mark>
+function putMarked(el, text, needles) {
+  const low = normSame(text), on = new Array(text.length).fill(false);
+  for (const n of needles) if (n)
+    for (let at = low.indexOf(n); at !== -1; at = low.indexOf(n, at + n.length)) on.fill(true, at, at + n.length);
+  for (let i = 0; i < text.length; ) {
+    let j = i;
+    while (j < text.length && on[j] === on[i]) j++;
+    const part = text.slice(i, j);
+    if (on[i]) { const m = document.createElement("mark"); m.textContent = part; el.append(m); }
+    else el.append(part);
+    i = j;
+  }
+}
+
+// Everything a bookmark can be found by: its name, the page's first words, the chapter, the note
+const markHay = m => normSame([m.name, m.text, chapterAt(m.cfi), m.note].filter(Boolean).join("\n"));
+
+function blockOf(node) {
+  for (let n = node.parentNode; n; n = n.parentNode) if (BLOCK_TAGS.has(n.nodeName)) return n;
+  return null;
+}
+
+// Flatten a chapter into one normalized string (+ the same text as written, for snippets);
+// pos[i] = [text node, offset] of each character
+function flatten(doc) {
+  const body = doc.body || doc.getElementsByTagName("body")[0] || doc.documentElement;
+  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  let text = "", orig = "", lastBlock = null;
+  const pos = [];
+  for (let node; (node = walker.nextNode()); ) {
+    const p = node.parentNode && node.parentNode.nodeName.toLowerCase();
+    if (p === "script" || p === "style") continue;
+    const block = blockOf(node);
+    if (block !== lastBlock && text && !text.endsWith(" ")) {   // paragraph break = a space
+      text += " "; orig += " ";
+      pos.push(pos[pos.length - 1]);
+    }
+    lastBlock = block;
+    const s = node.nodeValue;
+    for (let i = 0; i < s.length; i++) {
+      const c = normChar(s[i]);
+      if (c === " " && (text.endsWith(" ") || !text)) continue;
+      text += c; orig += c === " " ? " " : s[i];
+      pos.push([node, i]);
+    }
+  }
+  return { text, orig, pos };
+}
+
+function snippet(text, at, len) {
+  const R = 45;
+  let a = Math.max(0, at - R), b = Math.min(text.length, at + len + R);
+  if (a > 0) a = text.indexOf(" ", a) + 1 || a;             // don't cut words
+  if (b < text.length) b = text.lastIndexOf(" ", b) > at + len ? text.lastIndexOf(" ", b) : b;
+  return [(a > 0 ? "…" : "") + text.slice(a, at), text.slice(at, at + len),
+          text.slice(at + len, b) + (b < text.length ? "…" : "")];
+}
+
+let hits = [], hitIdx = -1, searchRun = 0, lastQuery = "";
+
+function sectionLabel(section) {
+  const t = tocItems.find(t => sameFile(t.href, section.href));
+  return t ? t.a.textContent : "Section " + (section.index + 1);
+}
+
+async function runSearch(raw) {
+  const query = normQuery(raw);
+  if (!book || query === lastQuery && hits.length) return;
+  clearSearch(false);
+  lastQuery = query;
+  if (!query) return;
+  const mine = addMineToResults(query);
+  const run = ++searchRun;
+  const sections = book.spine.spineItems.filter(s => s.linear !== false);
+  let truncated = false;
+  for (let si = 0; si < sections.length && !truncated; si++) {
+    if (run !== searchRun) return;   // a newer search has started
+    $("searchStatus").textContent = `Searching… ${Math.round(si / sections.length * 100)}%`;
+    const section = sections[si];
+    let found = [];
+    try {
+      await section.load(book.load.bind(book));
+      const { text, orig, pos } = flatten(section.document);
+      for (let at = text.indexOf(query); at !== -1; at = text.indexOf(query, at + query.length)) {
+        const [sn, so] = pos[at], [en, eo] = pos[at + query.length - 1];
+        const range = section.document.createRange();
+        range.setStart(sn, so);
+        range.setEnd(en, eo + 1);
+        found.push({ cfi: section.cfiFromRange(range), section, parts: snippet(orig, at, query.length) });
+        if (hits.length + found.length >= MAX_HITS) { truncated = true; break; }
+      }
+    } catch (e) {
+      console.warn("search: can't read", section.href, e);
+    } finally {
+      section.unload();
+    }
+    if (run !== searchRun) return;
+    if (found.length) addHits(found);
+    if (si % 5 === 4) await new Promise(r => setTimeout(r));   // keep the page responsive
+  }
+  $("searchStatus").textContent = hits.length
+    ? (truncated ? `Showing the first ${MAX_HITS} matches` : "Done")
+    : mine ? "Only in your bookmarks & notes" : "Nothing found";
+  // Start from the first match at or after the current page
+  if (hits.length && hitIdx < 0) goToHit(firstHitFromHere());
+}
+
+function firstHitFromHere() {
+  const loc = rendition.currentLocation();
+  const here = loc && loc.start && loc.start.cfi;
+  if (!here) return 0;
+  const i = hits.findIndex(h => new ePub.CFI().compare(h.cfi, here) >= 0);
+  return i < 0 ? 0 : i;
+}
+
+function addHits(found) {
+  const frag = document.createDocumentFragment();
+  const h4 = document.createElement("h4");
+  h4.textContent = sectionLabel(found[0].section);
+  frag.append(h4);
+  for (const hit of found) {
+    const i = hits.length;
+    hits.push(hit);
+    const a = document.createElement("a");
+    a.href = "#";
+    a.onclick = e => { e.preventDefault(); goToHit(i); if (innerWidth < 900) toggleSearch(false); };
+    const small = document.createElement("small");
+    const pct = locationsReady ? book.locations.percentageFromCfi(hit.cfi) : null;
+    small.textContent = pct != null ? Math.round(pct * 100) + "%" : "";
+    const mark = document.createElement("mark");
+    mark.textContent = hit.parts[1];
+    a.append(small, hit.parts[0], mark, hit.parts[2]);
+    hit.a = a;
+    frag.append(a);
+    try { rendition.annotations.highlight(hit.cfi, {}, () => goToHit(i), "search-hit", HL_STYLE); } catch {}
+  }
+  $("results").append(frag);
+  updateHitUi();
+}
+
+function setHighlight(hit, style) {
+  try {
+    rendition.annotations.remove(hit.cfi, "highlight");
+    rendition.annotations.highlight(hit.cfi, {}, () => goToHit(hits.indexOf(hit)), "search-hit", style);
+  } catch {}
+}
+
+function goToHit(i) {
+  if (!hits.length) return;
+  i = (i + hits.length) % hits.length;   // wrap around at the ends
+  if (hitIdx >= 0 && hits[hitIdx]) { setHighlight(hits[hitIdx], HL_STYLE); hits[hitIdx].a.classList.remove("current"); }
+  hitIdx = i;
+  const hit = hits[i];
+  setHighlight(hit, HL_CURRENT);
+  hit.a.classList.add("current");
+  scrollToCurrent();
+  // The reading place is the match itself, not the start of its page: after a font change the
+  // match may flow onto the next page, and the place must follow it
+  rendition.display(hit.cfi).then(() => {
+    if (hits[hitIdx] !== hit || settling) return;
+    try {
+      const range = rendition.getRange(hit.cfi), doc = range.startContainer.ownerDocument;
+      const c = rendition.getContents().find(c => c.document === doc);
+      range.collapse(true);
+      anchor = c.cfiFromRange(range);
+      savePlace(true);
+    } catch {}
+  });
+  updateHitUi();
+}
+
+// Scroll only the results list (scrollIntoView would also scroll the page under a closed panel)
+function scrollToCurrent() {
+  const a = hits[hitIdx] && hits[hitIdx].a, box = $("results");
+  if (!a || !$("search").classList.contains("open")) return;
+  if (a.offsetTop < box.scrollTop + 30 || a.offsetTop + a.offsetHeight > box.scrollTop + box.clientHeight)
+    box.scrollTop = a.offsetTop - box.clientHeight / 3;
+}
+
+function updateHitUi() {
+  const n = hits.length;
+  const count = n ? (hitIdx >= 0 ? `${hitIdx + 1} / ${n}` : `${n}`) : "";
+  $("hitCount").textContent = n ? count + (n === 1 ? " match" : " matches") : "";
+  $("pillCount").textContent = count;
+  $("hitPrev").disabled = $("hitNext").disabled = n === 0;
+  $("searchPill").classList.toggle("hidden", n === 0 || $("search").classList.contains("open"));
+}
+
+function clearSearch(resetInput = true) {
+  searchRun++;
+  for (const h of hits) try { rendition.annotations.remove(h.cfi, "highlight"); } catch {}
+  hits = []; hitIdx = -1; lastQuery = "";
+  $("results").replaceChildren();
+  $("searchStatus").textContent = "Type a word or phrase and press Enter";
+  if (resetInput) $("q").value = "";
+  updateHitUi();
+}
+
+function toggleSearch(open = !$("search").classList.contains("open")) {
+  if (open && !book) return;
+  $("search").classList.toggle("open", open);
+  $("searchBtn").classList.toggle("active", open);
+  if (open) { toggleToc(false); toggleMarks(false); toggleTypo(false); toggleAcct(false); setBars(false); $("q").focus({ preventScroll: true }); $("q").select(); scrollToCurrent(); }
+  else $("q").blur();
+  updateHitUi();
+}
+
+$("searchBtn").onclick = () => toggleSearch();
+$("searchClose").onclick = () => toggleSearch(false);
+$("searchBar").onsubmit = e => {
+  e.preventDefault();
+  const q = normQuery($("q").value);
+  if (q && q === lastQuery && hits.length) goToHit(hitIdx + 1);   // Enter again = next match
+  else runSearch($("q").value);
+};
+$("q").addEventListener("keydown", e => {
+  if (e.key === "Escape") { e.preventDefault(); toggleSearch(false); }
+  else if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); goToHit(hitIdx - 1); }
+});
+$("q").addEventListener("input", () => { if (!$("q").value) clearSearch(); });
+$("hitPrev").onclick = $("pillPrev").onclick = () => goToHit(hitIdx - 1);
+$("hitNext").onclick = $("pillNext").onclick = () => goToHit(hitIdx + 1);
+$("pillCount").onclick = () => toggleSearch(true);
+$("pillClear").onclick = () => clearSearch();
+
+// ------------------------------------------------------------ bookmarks
+
+// Stored per book in localStorage, sorted by position in the book.
+const cfiCmp = (a, b) => new ePub.CFI().compare(a, b);
+// Bookmarks in book order (Previous / Next and the list rely on it); a CFI that can't be compared stays put
+const inBookOrder = list => list.sort((a, b) => { try { return cfiCmp(a.cfi, b.cfi); } catch { return 0; } });
+const saveMarks = () => { store.set(marksKey, marks); Sync.changed(); };
+// A bookmark's id: its creation time and place (as SyncMerge.markId); older ones have none and get the same
+const markId = m => m.id || (m.time + "|" + m.cfi);
+// Deleted bookmarks are remembered, so another device's copy doesn't bring them back
+function forgetMarks(list) {
+  const k = "epubReader:marksGone:" + bookId, gone = store.get(k) || {}, now = Date.now();
+  for (const m of list) gone[markId(m)] = now;
+  store.set(k, gone);
+}
+const markRows = new Map();   // bookmark -> its row in the list
+
+function here() {
+  const loc = rendition && rendition.currentLocation();
+  return loc && loc.start && loc.end ? loc : null;
+}
+
+// Where a place is against the page shown (or, scrolling, the screen): before it -1, on it 0, after it 1
+function sideOfShown(cfi, loc) {
+  if (scrollMode) return sideOfScreen(cfi);
+  return cfiCmp(cfi, loc.start.cfi) < 0 ? -1 : cfiCmp(cfi, loc.end.cfi) > 0 ? 1 : 0;
+}
+// Bookmarks that fall on the page being shown
+function marksOnPage(loc = here()) {
+  if (!loc) return [];
+  return marks.filter(m => sideOfShown(m.cfi, loc) === 0);
+}
+
+// First words of the page, to recognize the bookmark in the list
+function pageText(cfi) {
+  try {
+    const range = rendition.getRange(cfi);
+    const doc = range.startContainer.ownerDocument;
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    walker.currentNode = range.startContainer;
+    let text = range.startContainer.nodeType === 3 ? range.startContainer.nodeValue.slice(range.startOffset) : "";
+    // a word's bold start and its rest are one word (bold.js)
+    for (let n, prev = range.startContainer; text.length < 200 && (n = walker.nextNode()); prev = n)
+      text += (BoldStarts.isPiece(n) || BoldStarts.isPiece(prev) ? "" : " ") + n.nodeValue;
+    text = text.replace(/\s+/g, " ").trim();
+    if (text.length > 120) text = text.slice(0, text.lastIndexOf(" ", 120) > 60 ? text.lastIndexOf(" ", 120) : 120) + "…";
+    return text;
+  } catch { return ""; }
+}
+
+function toggleMarkHere() {
+  const loc = here();
+  if (!loc) return;
+  const onPage = marksOnPage(loc);
+  if (onPage.length) { forgetMarks(onPage); marks = marks.filter(m => !onPage.includes(m)); }
+  else {
+    const time = Date.now(), cfi = scrollMode && anchor ? anchor : loc.start.cfi;   // scrolling: the reading place
+    const m = { id: time + "|" + cfi, cfi, text: pageText(cfi), name: "", note: "", time };
+    marks.push(m);
+    marks.sort((a, b) => cfiCmp(a.cfi, b.cfi));
+    showToast("Bookmark added", () => { $("markFilter").value = ""; renderMarks(); toggleMarks(true); editNote(m); });
+  }
+  saveMarks();
+  renderMarks();
+}
+
+// A short message at the bottom with one action; goes away by itself
+let toastTimer = 0, toastAction = null;
+function showToast(text, action, label = "Add note", ic = "note", ms = 4500) {
+  $("toastText").textContent = text;
+  $("toastAct").replaceChildren(icon(ic), label);
+  toastAction = action;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, ms);
+}
+function hideToast() { clearTimeout(toastTimer); $("toast").classList.remove("show"); toastAction = null; }
+$("toastAct").onclick = () => { const a = toastAction; hideToast(); if (a) a(); };
+
+function goToMark(m) {
+  displayAt(m.cfi, true);
+  if (innerWidth < 900) toggleMarks(false);
+}
+
+function stepMark(dir) {
+  const loc = here();
+  if (!loc || !marks.length) return;
+  const m = dir > 0 ? marks.find(m => sideOfShown(m.cfi, loc) > 0)
+                    : marks.filter(m => sideOfShown(m.cfi, loc) < 0).pop();
+  if (m) displayAt(m.cfi, true);
+}
+
+function markInfo(m) {
+  const pct = locationsReady ? book.locations.percentageFromCfi(m.cfi) : null;
+  return [pct != null ? Math.round(pct * 100) + "%" : "", chapterAt(m.cfi)].filter(Boolean).join(" · ");
+}
+
+function renderMarks() {
+  const list = $("markList");
+  list.replaceChildren();
+  markRows.clear();
+  const words = normQuery($("markFilter").value).split(" ").filter(Boolean);
+  const shown = words.length ? marks.filter(m => { const hay = markHay(m); return words.every(w => hay.includes(w)); }) : marks;
+  list.classList.toggle("filtering", words.length > 0);
+  if (!shown.length) {
+    const p = document.createElement("div");
+    p.className = "empty";
+    p.textContent = marks.length ? "No bookmarks or notes match."
+                                 : "No bookmarks yet. Press ☆ (or M) to bookmark the page you are reading.";
+    list.append(p);
+  }
+  for (const m of shown) {
+    const row = document.createElement("div");
+    row.className = "mark";
+    const a = document.createElement("a");
+    a.href = "#";
+    a.onclick = e => { e.preventDefault(); goToMark(m); };
+    const small = document.createElement("small");
+    small.textContent = markInfo(m);
+    const span = document.createElement("span");
+    putMarked(span, m.name || m.text || "(no text)", words);
+    span.title = m.text;
+    if (m.name) span.className = "named";
+    a.append(small, span);
+    if (m.name && words.some(w => normSame(m.text).includes(w))) {   // found in the page text behind the name
+      const em = document.createElement("em");
+      putMarked(em, m.text, words);
+      a.append(em);
+    }
+    const edit = document.createElement("button");
+    edit.append(icon("edit"));
+    edit.title = "Rename";
+    edit.onclick = () => renameMark(m, a, span);
+    const note = document.createElement("button");
+    note.append(icon("note"));
+    note.title = m.note ? "Edit note" : "Add a note";
+    if (m.note) note.className = "has";
+    note.onclick = () => editNote(m);
+    const del = document.createElement("button");
+    del.append(icon("trash"));
+    del.title = "Delete bookmark";
+    del.onclick = () => { forgetMarks([m]); marks = marks.filter(x => x !== m); saveMarks(); renderMarks(); };
+    row.append(a, note, edit, del);
+    if (m.note) {
+      const text = document.createElement("div");
+      text.className = "mnote";
+      putMarked(text, m.note, words);
+      text.title = "Click to edit the note";
+      text.onclick = () => editNote(m);
+      row.append(text);
+    }
+    markRows.set(m, row);
+    list.append(row);
+  }
+  updateMarkUi();
+}
+
+// Free text of one's own for a bookmark; saved while typing, an empty note is removed
+function editNote(m) {
+  const row = markRows.get(m);
+  if (!row) return;
+  const old = row.querySelector(".mnote");
+  const area = document.createElement("textarea");
+  area.className = "mnote";
+  area.value = m.note || "";
+  area.placeholder = "Your note…";
+  const hint = document.createElement("div");
+  hint.className = "mnote-hint";
+  const label = document.createElement("span");
+  label.innerHTML = 'Saved as you type<span class="keys"> · Esc or Ctrl+Enter</span>';
+  const doneBtn = document.createElement("button");
+  doneBtn.type = "button";
+  doneBtn.textContent = "Done";
+  doneBtn.onpointerdown = e => e.preventDefault();   // keep focus, so the tap itself finishes
+  hint.append(label, doneBtn);
+  if (old) old.replaceWith(area); else row.append(area);
+  area.after(hint);
+  const save = () => {
+    const note = area.value.trim() ? area.value.replace(/\s+$/, "") : "";
+    if (note !== (m.note || "")) { m.note = note; m.edited = Date.now(); saveMarks(); }
+  };
+  area.oninput = save;
+  let done = false;
+  const finish = () => { if (done) return; done = true; save(); renderMarks(); };
+  area.onkeydown = e => {
+    e.stopPropagation();   // typing never turns pages or closes the panel
+    if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finish(); }
+  };
+  area.onblur = finish;
+  doneBtn.onclick = finish;
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(area.value.length, area.value.length);
+  // The bookmark goes to the top of the list, so the on-screen keyboard doesn't cover the note
+  const list = $("markList"), toTop = () => { list.scrollTop = row.offsetTop - 4; };
+  toTop();
+  setTimeout(toTop, 350);   // again once the phone's keyboard is up
+}
+
+function renameMark(m, a, span) {
+  const input = document.createElement("input");
+  input.value = m.name;
+  input.placeholder = m.text.slice(0, 60) || "Bookmark name";
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() !== (m.name || "")) { m.name = input.value.trim(); m.edited = Date.now(); saveMarks(); }
+    renderMarks();
+  };
+  input.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+  span.replaceWith(input);
+  a.onclick = e => e.preventDefault();
+  input.focus({ preventScroll: true });
+}
+
+function updateMarkUi() {
+  const loc = here();
+  const onPage = marksOnPage(loc);
+  $("markBtn").classList.toggle("on", onPage.length > 0);
+  $("marksBtn").disabled = !marks.length;   // the list opens only when there is something in it
+  $("markBtn").title = onPage.length ? "Remove bookmark from this page (M)" : "Bookmark this page (M)";
+  for (const [m, row] of markRows) row.classList.toggle("current", onPage.includes(m));
+  $("markPrev").disabled = !loc || !marks.some(m => sideOfShown(m.cfi, loc) < 0);
+  $("markNext").disabled = !loc || !marks.some(m => sideOfShown(m.cfi, loc) > 0);
+}
+
+function toggleMarks(open = !$("marks").classList.contains("open")) {
+  if (open && (!book || !marks.length)) return;
+  $("marks").classList.toggle("open", open);
+  $("marksBtn").classList.toggle("active", open);
+  if (open) {
+    toggleToc(false); toggleSearch(false); toggleTypo(false); toggleAcct(false); setBars(false);
+    const cur = $("markList").querySelector(".current");
+    if (cur) $("markList").scrollTop = cur.offsetTop - $("markList").clientHeight / 3;
+  }
+}
+
+$("markFilter").addEventListener("input", renderMarks);
+$("markFilter").addEventListener("keydown", e => {
+  e.stopPropagation();
+  if (e.key === "Escape") { e.preventDefault(); if ($("markFilter").value) { $("markFilter").value = ""; renderMarks(); } else toggleMarks(false); }
+});
+
+// The book search also lists matching bookmarks and notes, above the matches in the text
+function addMineToResults(query) {
+  const found = marks.filter(m => markHay(m).includes(query));
+  if (!found.length) return 0;
+  const h4 = document.createElement("h4");
+  h4.textContent = "Your bookmarks & notes";
+  const frag = document.createDocumentFragment();
+  frag.append(h4);
+  for (const m of found) {
+    const a = document.createElement("a");
+    a.href = "#";
+    a.className = "mine";
+    a.onclick = e => { e.preventDefault(); goToMark(m); if (innerWidth < 900) toggleSearch(false); };
+    const small = document.createElement("small");
+    small.textContent = markInfo(m);
+    const b = document.createElement("b");
+    b.append(icon(m.note ? "note" : "bookmark"));
+    putMarked(b, m.name || m.text || "(no text)", [query]);
+    a.append(small, b);
+    if (m.note) { const q = document.createElement("q"); putMarked(q, m.note, [query]); a.append(q); }
+    frag.append(a);
+  }
+  $("results").append(frag);
+  return found.length;
+}
+
+$("markBtn").onclick = () => toggleMarkHere();
+$("marksBtn").onclick = () => toggleMarks();
+$("marksClose").onclick = () => toggleMarks(false);
+$("markPrev").onclick = () => stepMark(-1);
+$("markNext").onclick = () => stepMark(1);
+
+// ------------------------------------------------------------ leaving the book
+
+// Esc peels one layer at a time: an open panel, then search highlights, then the book itself
+function escape() {
+  if (["toc", "search", "marks", "typo", "acct"].some(id => $(id).classList.contains("open"))) {
+    toggleToc(false); toggleSearch(false); toggleMarks(false); toggleTypo(false); toggleAcct(false);
+  } else if (hits.length) {
+    clearSearch();
+  } else if (!$("back").classList.contains("hidden")) {
+    backToCatalog();
+  }
+}
+
+// Came from the catalog: go back in history, so it keeps its scroll position and search
+function backToCatalog() {
+  const catalog = new URL($("back").href);
+  let fromCatalog = false;
+  try { fromCatalog = new URL(document.referrer).pathname === catalog.pathname; } catch {}
+  if (fromCatalog && history.length > 1) history.back();
+  else location.href = catalog.href;
+}
+$("back").addEventListener("click", e => { e.preventDefault(); backToCatalog(); });
+
+// ------------------------------------------------------------ controls
+
+// Touch: swipe left / right turns the page; so does a tap in the lower half of the page
+// (from the middle down to the slider): right side — next page, left side — previous.
+// The upper half is left alone, so reading and selecting text there never turns a page.
+let touch = null;
+// Phones and tablets read with the bars hidden (see body.touchui in the styles)
+const touchUi = matchMedia("(hover: none) and (pointer: coarse)");
+function setBars(on) { document.body.classList.toggle("bars", on && touchUi.matches); }
+function onTouchUi() {
+  document.body.classList.toggle("touchui", touchUi.matches);
+  setBars(false);
+}
+touchUi.addEventListener("change", onTouchUi);
+onTouchUi();
+
+// Scrolling: only a finger that moves the text counts as the reader's scroll (a tap never moves;
+// a touch on a panel scrolls the panel, not the book)
+const PANELS = "#toc, #search, #marks, #typo, #acct";
+function touchMove(e) { if (!(e.target.closest && e.target.closest(PANELS))) readerInput(); }
+function touchStart(e) {
+  const t = e.changedTouches[0];
+  touch = { x: t.screenX, y: t.screenY, time: Date.now() };
+}
+function touchEnd(e) {
+  if (!touch || !rendition) return;
+  const t = e.changedTouches[0], dx = t.screenX - touch.x, dy = t.screenY - touch.y;
+  const quick = Date.now() - touch.time < 500;
+  touch = null;
+  if (!scrollMode && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { dx < 0 ? rendition.next() : rendition.prev(); return; }
+  if (!quick || Math.abs(dx) > 10 || Math.abs(dy) > 10) return;   // a long press or a drag, not a tap
+  if (e.target.closest && e.target.closest("a[href], button, input, select, textarea, label")) return;   // links work as usual
+  if ($("typo").classList.contains("open") || $("acct").classList.contains("open")) {   // a tap on the page closes it
+    e.preventDefault(); toggleTypo(false); toggleAcct(false); return;
+  }
+  if (["toc", "search", "marks"].some(id => $(id).classList.contains("open"))) return;
+  const sel = e.view && e.view.getSelection && e.view.getSelection();
+  if (sel && !sel.isCollapsed) return;   // finishing a text selection
+  // Where on the screen: the book page sits in an iframe, so add the iframe's position
+  const frame = e.view && e.view.frameElement, r = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 };
+  const x = r.left + t.clientX, y = r.top + t.clientY;
+  const stage = $("stage").getBoundingClientRect();
+  if (touchUi.matches) {   // phones, tablets: the middle third shows / hides the bars, the sides turn pages
+    if (y < stage.top || y > stage.bottom) return;
+    e.preventDefault();
+    const third = (x - stage.left) / stage.width;
+    // scrolling: a tap anywhere shows / hides the bars (the finger scrolls, nothing turns)
+    if (scrollMode || (third > 1 / 3 && third < 2 / 3)) setBars(!document.body.classList.contains("bars"));
+    else third <= 1 / 3 ? rendition.prev() : rendition.next();
+    return;
+  }
+  if (scrollMode || y < stage.top + stage.height / 2 || y > stage.bottom) return;
+  e.preventDefault();   // no extra click / zoom after the tap
+  x < stage.left + stage.width / 2 ? rendition.prev() : rendition.next();
+}
+// Taps on the page margins (outside the book's iframe) count too
+$("stage").addEventListener("touchstart", e => { if (!e.target.closest("iframe")) touchStart(e); }, { passive: true });
+$("stage").addEventListener("touchmove", e => { if (!e.target.closest("iframe")) touchMove(e); }, { passive: true });
+$("stage").addEventListener("touchend", e => { if (!e.target.closest("iframe") && $("viewer").contains(e.target)) touchEnd(e); });
+
+// Mouse wheel / touchpad: down or right — next page, up or left — previous. One page per
+// wheel notch; a touchpad swipe (and its inertia) is a single burst, so it turns one page:
+// after a turn the wheel is ignored until it has been still for a moment.
+let wheelSum = 0, wheelQuiet = 0, wheelBusy = false;
+function onWheel(e) {
+  if (!rendition || e.ctrlKey) return;   // Ctrl+wheel is the browser's zoom
+  if (scrollMode) {   // the browser scrolls the text; over the margins and arrows, so does this
+    if (e.target.closest && e.target.closest(PANELS)) return;   // a panel scrolls itself
+    readerInput();
+    const c = scroller();
+    if (c && !c.contains(e.target) && e.currentTarget === $("stage")) {
+      e.preventDefault();
+      c.scrollBy(0, (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.clientHeight : 1) * e.deltaY);
+    }
+    return;
+  }
+  if (["toc", "search", "marks", "typo", "acct"].some(id => $(id).classList.contains("open"))) return;
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;   // lines / pages → pixels
+  const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * unit;
+  clearTimeout(wheelQuiet);
+  wheelQuiet = setTimeout(() => { wheelBusy = false; wheelSum = 0; }, 200);
+  if (wheelBusy) return;
+  wheelSum += d;
+  if (Math.abs(wheelSum) < 40) return;
+  wheelBusy = true;
+  wheelSum > 0 ? rendition.next() : rendition.prev();
+  wheelSum = 0;
+}
+$("stage").addEventListener("wheel", e => { if (!$("start").contains(e.target)) onWheel(e); }, { passive: false });   // margins and arrows
+
+function onKey(e) {
+  if (!rendition) return;
+  const k = e.key;
+  if ((e.ctrlKey || e.metaKey) && (k === "p" || k === "P" || k === "з" || k === "З")) {
+    e.preventDefault(); printPages(); return;
+  }
+  if ((e.ctrlKey || e.metaKey) && (k === "f" || k === "F" || k === "а" || k === "А")) {
+    e.preventDefault(); toggleSearch(true); return;
+  }
+  if (k === "F3") { e.preventDefault(); goToHit(hitIdx + (e.shiftKey ? -1 : 1)); return; }
+  // Let text fields (search, bookmark name) have their keys; the slider is not one of them,
+  // otherwise after a click on it Esc and the arrows stop working for the book
+  const t = e.target;
+  if ((t.tagName === "INPUT" && t.type !== "range") || t.tagName === "TEXTAREA") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (scrollMode && (k === "Home" || k === "End")) { e.preventDefault(); scrollChapter(k === "End" ? 1 : -1); }
+  else if (scrollMode && (k === "ArrowDown" || k === "ArrowUp")) { e.preventDefault(); scrollText(k === "ArrowDown" ? 1 : -1, false); }
+  else if (scrollMode && (k === "ArrowRight" || k === "PageDown" || k === " " || k === "ArrowLeft" || k === "PageUp")) {
+    e.preventDefault(); scrollText(k === "ArrowLeft" || k === "PageUp" || (k === " " && e.shiftKey) ? -1 : 1);
+  }
+  else if (k === "ArrowRight" || k === "PageDown" || (k === " " && !e.shiftKey)) { e.preventDefault(); rendition.next(); }
+  else if (k === "ArrowLeft" || k === "PageUp" || (k === " " && e.shiftKey)) { e.preventDefault(); rendition.prev(); }
+  else if (k === "t" || k === "T" || k === "е" || k === "Е") toggleToc();
+  else if (k === "Escape") { e.preventDefault(); escape(); }
+  else if (k === "m" || k === "M" || k === "ь" || k === "Ь") toggleMarkHere();
+  else if (k === "b" || k === "B" || k === "и" || k === "И") toggleMarks();
+  else if (k === "[" || k === "х" || k === "Х") stepMark(-1);
+  else if (k === "]" || k === "ъ" || k === "Ъ") stepMark(1);
+  else if (k === "/") { e.preventDefault(); toggleSearch(true); }
+  else if (k === "+" || k === "=") setFont(10);
+  else if (k === "-") setFont(-10);
+}
+document.addEventListener("keydown", onKey);
+
+function setFont(delta) {
+  prefs.font = Math.min(200, Math.max(60, prefs.font + delta));
+  savePrefs();
+  if (rendition) { rendition.themes.fontSize(prefs.font + "%"); relayout(); }
+  showTypo();
+}
+
+// One font and one layout for every book. Books bring their own fonts (embedded or named) and
+// paragraph styles; these rules go last in the page, so they win over the book's.
+// Reading fonts come with the reader (fonts/fonts.css), so a book looks the same on every device
+const SERIF = ', Georgia, "Noto Serif", serif', SANS = ', system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const FACES = {
+  literata: { name: "Literata", stack: '"Reader Literata"' + SERIF },
+  ptserif: { name: "PT Serif", stack: '"Reader PT Serif"' + SERIF },
+  lora: { name: "Lora", stack: '"Reader Lora"' + SERIF },
+  merriweather: { name: "Merriweather", stack: '"Reader Merriweather"' + SERIF },
+  ptsans: { name: "PT Sans", stack: '"Reader PT Sans"' + SANS },
+  inter: { name: "Inter", stack: '"Reader Inter"' + SANS },
+  // Well-known fonts that can't be shipped: their free twins, with Cyrillic
+  palatino: { name: "Palatino", stack: '"Reader P052", "Palatino Linotype", Palatino' + SERIF, twin: "P052" },
+  caecilia: { name: "Caecilia", stack: '"Reader Bitter"' + SERIF, twin: "Bitter" },
+  helvetica: { name: "Helvetica", stack: '"Reader Nimbus Sans"' + SANS, twin: "Nimbus Sans" },
+  futura: { name: "Futura", stack: '"Reader Jost"' + SANS, twin: "Jost" },
+  opendyslexic: { name: "OpenDyslexic", stack: '"Reader OpenDyslexic"' + SANS, wide: true },
+};
+const FONTS_CSS = new URL("fonts/fonts.css", location.href).href;
+for (const [v, f] of Object.entries(FACES)) {   // a button per font, written in that font
+  const b = document.createElement("button");
+  b.dataset.v = v;
+  b.style.fontFamily = f.stack;
+  if (f.twin) b.title = `A free font like ${f.name}: ${f.twin}`;
+  if (f.wide) b.className = "wide2";
+  b.append(Object.assign(document.createElement("b"), { textContent: f.name }),
+           Object.assign(document.createElement("small"), { textContent: "Съешь же ещё" }));
+  $("faceSeg").append(b);
+}
+if (!FACES[prefs.face]) prefs.face = "book";
+function typoCss() {
+  // Phones, tablets: the same margin above and below the text, about 20px to the letters
+  let css = touchUi.matches ? "body { padding-top: 17px !important; padding-bottom: 17px !important; }\n" : "";
+  // Scrolling on a wide screen: lines of a readable length, not across the whole window
+  // scrolling: epub.js pads the text by 1/12 of the width on each side, the pages by half their
+  // column gap (1/12 of the width): the same side margins as on pages, so 1/24 a side
+  if (scrollMode) css += "body { max-width: 44em !important; margin-left: auto !important; margin-right: auto !important;"
+    + " padding-left: calc(100vw / 24) !important; padding-right: calc(100vw / 24) !important; }\n";
+  if (FACES[prefs.face])   // code and other monospaced text keeps its font
+    css += `body, body *:not(pre, code, kbd, samp, tt, pre *, code *) { font-family: ${FACES[prefs.face].stack} !important; }\n`;
+  // Plain paragraphs only, and weaker than any class rule: centred titles, epigraphs etc. keep the
+  // book's style. Some books make paragraphs of text-only <div>s; that rule needs :has(), so it is
+  // separate (a browser without :has() drops just it).
+  const para = "{ margin: 0; text-indent: 1.5em; text-align: justify; line-height: 1.5; -webkit-hyphens: auto; hyphens: auto; }";
+  if (prefs.layout === "even")
+    css += `body { line-height: 1.5; }
+p:where(:not([align])) ${para}
+div:where(:not([align]):not(:has(div, p, h1, h2, h3, h4, h5, h6, table, ul, ol, dl, blockquote, pre, img, svg, hr))) ${para}\n`;
+  return css;
+}
+function applyTypo(doc) {
+  if (!doc || !doc.head) return;
+  // Hyphenation needs to know the language; many books only say it in their metadata
+  const root = doc.documentElement, lang = book && book.packaging && book.packaging.metadata.language;
+  if (lang && !root.getAttribute("lang") && !root.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang"))
+    root.setAttribute("lang", lang);
+  if (FACES[prefs.face] && !doc.getElementById("readerFonts")) {
+    const link = doc.createElement("link");
+    Object.assign(link, { id: "readerFonts", rel: "stylesheet", href: FONTS_CSS });
+    doc.head.appendChild(link);
+  }
+  let st = doc.getElementById("readerTypo");
+  if (!st) { st = doc.createElement("style"); st.id = "readerTypo"; }
+  st.textContent = typoCss();
+  doc.head.appendChild(st);   // (re)append: must stay after the book's own styles
+  BoldStarts.apply(doc, boldPref);
+}
+// The font the book itself sets for its text, for the "As in book" button: the family most of the
+// text of the open chapter gets from the book's own styles (the reader's font is switched off
+// while measuring). A font the book carries is named after its file ("LiberationSerif-Regular.ttf"
+// → "Liberation Serif"): books often give embedded fonts made-up names like "Font_e6e51c44-…".
+const GENERIC = { serif: "default serif", "sans-serif": "default sans", monospace: "default monospace",
+                  "system-ui": "system font", "ui-serif": "default serif", "ui-sans-serif": "default sans" };
+const madeUp = name => !name || /[0-9a-f]{8}-?[0-9a-f]{4}|^font[\s_-]*\d*$/i.test(name);
+const firstFamily = list => (list.match(/^\s*("[^"]*"|'[^']*'|[^,]*)/) || ["", ""])[1].trim().replace(/^["']|["']$/g, "");
+function fontFileName(url) {
+  // epub.js hands the page blob: copies of the book's files; find the file's own path
+  const res = book && book.resources, i = res && res.replacementUrls ? res.replacementUrls.indexOf(url) : -1;
+  if (i >= 0) url = res.urls[i];
+  let n = url.split(/[/\\]/).pop().replace(/[?#].*$/, "");
+  try { n = decodeURIComponent(n); } catch {}
+  n = n.replace(/\.(ttf|otf|woff2?|eot)$/i, "").replace(/[-_ ]+(regular|italic|bold|bolditalic|medium|light|semibold|oblique|book|roman|it)$/i, "");
+  return n.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+}
+function bookFontName(doc) {
+  if (!doc || !doc.body) return "";
+  const own = doc.getElementById("readerTypo");
+  if (own && own.sheet) own.sheet.disabled = true;
+  const view = doc.defaultView, weight = new Map();
+  let initial;
+  try {
+    // Every piece of text counts with its length: the main text wins over headings and notes
+    const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let n, k = 0; (n = walk.nextNode()) && k < 5000; k++) {
+      const len = n.nodeValue.trim().length;
+      if (!len) continue;
+      const ff = view.getComputedStyle(n.parentElement).fontFamily;
+      weight.set(ff, (weight.get(ff) || 0) + len);
+    }
+    if (!weight.size) weight.set(view.getComputedStyle(doc.body).fontFamily, 1);
+    // What the browser uses when the book sets nothing
+    const probe = doc.createElement("span");
+    probe.style.fontFamily = "initial";
+    doc.body.append(probe);
+    initial = view.getComputedStyle(probe).fontFamily;
+    probe.remove();
+  } finally {
+    if (own && own.sheet) own.sheet.disabled = false;
+  }
+  const list = [...weight].sort((a, b) => b[1] - a[1])[0][0];
+  if (list === initial) return "default serif";
+  const family = firstFamily(list);
+  if (GENERIC[family.toLowerCase()]) return GENERIC[family.toLowerCase()];
+  for (const sheet of doc.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const r of rules) {
+      if (r.type !== CSSRule.FONT_FACE_RULE || firstFamily(r.style.getPropertyValue("font-family")) !== family) continue;
+      const url = (r.style.getPropertyValue("src").match(/url\(\s*["']?([^"')]+)/) || [])[1];
+      const fromFile = url ? fontFileName(url) : "";
+      const name = !madeUp(fromFile) ? fromFile : !madeUp(family) ? family : "a font";
+      return name + " · in the book";
+    }
+  }
+  return family;
+}
+function showBookFont() {
+  const c = rendition && rendition.getContents()[0];
+  $("bookFont").textContent = c ? bookFontName(c.document) : "";
+}
+function showTypo() {
+  const tab = ["size", "font", "layout"].includes(prefs.typoTab) ? prefs.typoTab : "size";
+  for (const e of $("typo").querySelectorAll("[data-tab], [data-pane]")) {
+    const on = (e.dataset.tab || e.dataset.pane) === tab;
+    e.classList.toggle("on", on);
+    if (e.dataset.tab) e.setAttribute("aria-selected", on);
+  }
+  $("fontPct").textContent = prefs.font + "%";
+  $("scrollText").checked = scrollPref;
+  $("boldStarts").checked = boldPref;
+  $("smaller").disabled = !rendition || prefs.font <= 60;
+  $("bigger").disabled = !rendition || prefs.font >= 200;
+  for (const [seg, key] of [["faceSeg", "face"], ["layoutSeg", "layout"]])
+    for (const b of $(seg).children) b.classList.toggle("on", b.dataset.v === prefs[key]);
+}
+function setTypo(key, value) {
+  prefs[key] = value;
+  savePrefs();
+  showTypo();
+  if (rendition) { for (const c of rendition.getContents()) applyTypo(c.document); relayout(); }
+}
+// Font or layout changed: the text flows anew, stay at the reading place
+function relayout() { if (anchor) displayAt(anchor); }
+for (const [seg, key] of [["faceSeg", "face"], ["layoutSeg", "layout"]])
+  $(seg).addEventListener("click", e => { const b = e.target.closest("button"); if (b) setTypo(key, b.dataset.v); });
+$("scrollText").addEventListener("change", e => {
+  scrollPref = e.target.checked;
+  store.set("epubReader:scroll", scrollPref);
+  if (placeShown) remakeRendition();
+});
+$("boldStarts").addEventListener("change", e => {
+  boldPref = e.target.checked;
+  store.set("epubReader:bold", boldPref);
+  if (!rendition) return;
+  for (const c of rendition.getContents()) BoldStarts.apply(c.document, boldPref);
+  // search hits shown hold the text nodes the bold replaced: draw them anew
+  for (const h of hits) setHighlight(h, h === hits[hitIdx] ? HL_CURRENT : HL_STYLE);
+  relayout();
+});
+function toggleTypo(open = !$("typo").classList.contains("open")) {
+  if (open && !book) return;
+  $("typo").classList.toggle("open", open);
+  $("typoBtn").classList.toggle("active", open);
+  $("typoBtn").setAttribute("aria-expanded", open);
+  if (open) { toggleToc(false); toggleSearch(false); toggleMarks(false); toggleAcct(false); showTypo(); showBookFont(); }
+}
+$("typoBtn").onclick = e => { e.stopPropagation(); toggleTypo(); };
+$("typo").querySelector(".tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-tab]");
+  if (b) { prefs.typoTab = b.dataset.tab; savePrefs(); showTypo(); }
+});
+document.addEventListener("click", e => {   // a click anywhere else closes it
+  if ($("typo").classList.contains("open") && !$("typo").contains(e.target)) toggleTypo(false);
+  if ($("acct").classList.contains("open") && !$("acct").contains(e.target)) toggleAcct(false);
+});
+showTypo();
+
+// Scrolling: the side arrows scroll a screen
+$("prev").onclick = () => scrollMode ? scrollText(-1) : rendition.prev();
+$("next").onclick = () => scrollMode ? scrollText(1) : rendition.next();
+$("tocBtn").onclick = () => toggleToc();
+$("smaller").onclick = () => setFont(-10);
+$("bigger").onclick = () => setFont(10);
+$("themeBtn").onclick = () => {
+  prefs.theme = AppTheme.next(prefs.theme);
+  savePrefs();
+  applyTheme();
+};
+$("pickBtn").onclick = $("openBtn").onclick = () => $("file").click();
+$("file").onchange = e => { openFile(e.target.files[0]); e.target.value = ""; };
+$("stage").addEventListener("click", e => {
+  if ($("toc").classList.contains("open") && !$("toc").contains(e.target) ) toggleToc(false);
+});
+
+// Can be installed as an app (browser menu → "Install app" / "Add to Home screen"), but the browser
+// is not to suggest it by itself
+addEventListener("beforeinstallprompt", e => e.preventDefault());
+
+// Let the library server know this page is open: the network launcher's window lists the devices
+// using the library. A "still here" every minute and "bye" on closing; nothing from file://.
+(() => {
+  if (!/^https?:$/.test(location.protocol)) return;
+  const ping = () => fetch("/__alive", { cache: "no-store" }).catch(() => {});
+  ping();
+  setInterval(ping, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
+  addEventListener("pagehide", () => { try { navigator.sendBeacon("/__bye"); } catch {} });
+})();
+
+// ------------------------------------------------------------ sync between devices
+
+// Another device's data was merged into localStorage: bring the open book up to date. The place is
+// only offered, never jumped to.
+Sync.setMarkOrder((a, b) => { try { return cfiCmp(a.cfi, b.cfi); } catch { return 0; } });
+// the theme: shown now (the button's title), and again when the system turns light or dark (Auto)
+// or the catalog in another tab changes it
+applyTheme();
+AppTheme.watch(() => { reloadPrefs(); applyTheme(); });
+Sync.onRemoteChange(rep => {
+  if (rep.prefs) reloadPrefs();
+  if (!book || !bookId) return;
+  if (rep.marks.includes(bookId)) reloadMarks();
+  if (rep.places.includes(bookId) && placeShown) offerPlace();
+});
+function reloadPrefs() {
+  const before = JSON.stringify(prefs);
+  for (const k of Object.keys(prefs)) delete prefs[k];
+  Object.assign(prefs, PREFS, store.get("epubReader:prefs"));
+  delete prefs.scroll;   // an older reader synced it; now each device keeps its own
+  if (!FACES[prefs.face]) prefs.face = "book";
+  if (JSON.stringify(prefs) === before) return;
+  applyTheme();
+  showTypo();
+  if (!rendition) return;
+  try {
+    rendition.themes.fontSize(prefs.font + "%");
+    if (placeShown) { for (const c of rendition.getContents()) applyTypo(c.document); relayout(); }
+  } catch {}
+}
+// The same bookmark objects stay (a note being edited keeps its bookmark); the list is drawn anew
+// unless a name or note is being typed (it is drawn when that ends)
+function reloadMarks() {
+  const mine = new Map(marks.map(m => [markId(m), m]));
+  marks = inBookOrder((store.get(marksKey) || []).map(m => { const o = mine.get(markId(m)); return o ? Object.assign(o, m) : m; }));
+  if ($("markList").querySelector("textarea, input")) updateMarkUi();
+  else { renderMarks(); if (!marks.length) toggleMarks(false); }
+}
+function offerPlace() {
+  const p = store.get(bookKey);
+  if (!p || !p.cfi || !(p.time > placeTime)) return;
+  if (p.cfi === anchor) { placeTime = p.time; return; }
+  let pct = typeof p.pct === "number" ? p.pct : null;
+  if (pct == null && locationsReady) try { pct = book.locations.percentageFromCfi(p.cfi); } catch {}
+  // Taken only if that is still the newest place (the reader may have moved on meanwhile)
+  offerShown = () => {
+    const now = store.get(bookKey);
+    if (!now || now.time !== p.time || now.cfi !== p.cfi) return;
+    placeTime = p.time;
+    displayAt(p.cfi);
+  };
+  showToast(pct != null ? `Continue from ${Math.round(pct * 100)}% (another device)?` : "Continue from another device's place?",
+            offerShown, "Continue", "right", 12000);
+}
+// Leaving (another app, the phone locked, the tab closed): the place goes at once
+function sendPlace() {
+  if (!bookId || !Sync.signedIn()) return;
+  const p = store.get(bookKey);
+  if (p && p.cfi) Sync.sendPlaceNow(bookId, p);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) sendPlace();
+  else if (Sync.signedIn()) Sync.syncNow().then(r => { syncResult = r; showAcct(); });
+});
+addEventListener("pagehide", sendPlace);
+
+// Account: sign in / create one; signed in: last sync, "Sync now", "Sign out". Errors show here only.
+let acctTab = "signin", syncResult = "", acctBusy = false;
+const ACCT_ERR = {
+  "wrong-code": "Wrong library code. It is shown in the library computer's launcher window.",
+  taken: "There is already an account with this email. Sign in instead.",
+  "bad-login": "Enter a valid email address.",
+  "wrong-password": "Wrong email or password.",
+  wait: "Too many tries. Try again later.",
+  offline: "Can't reach the library computer.",
+  "server-error": "The library computer had a problem (see its window / the .sync folder).",
+};
+function acctError(text) { $("acctErr").textContent = text || ""; }
+function syncedAt(t) {
+  const d = new Date(t), now = new Date();
+  if (now - d < 60000) return "just now";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? "at " + time : d.toLocaleDateString() + " " + time;
+}
+function showAcct() {
+  const on = Sync.signedIn(), a = Sync.account();
+  $("acctIn").classList.toggle("hidden", on);
+  $("acctOut").classList.toggle("hidden", !on);
+  for (const e of $("acct").querySelectorAll("[data-tab], [data-pane]")) {
+    const sel = (e.dataset.tab || e.dataset.pane) === acctTab;
+    e.classList.toggle("on", sel);
+    if (e.dataset.tab) e.setAttribute("aria-selected", sel);
+  }
+  if (!on) {
+    for (const f of [$("acctSignIn"), $("acctCreate")]) if (a && !f.elements.login.value) f.elements.login.value = a.login;
+    return;
+  }
+  $("acctLogin").textContent = a ? a.login : "";
+  const t = Sync.lastSync();
+  $("acctStatus").textContent = syncResult === "busy" ? "Syncing…"
+    : syncResult === "offline" || !t ? "Waiting for the library computer" + (t ? ` · last synced ${syncedAt(t)}` : "")
+    : "Last synced " + syncedAt(t);
+}
+function toggleAcct(open = !$("acct").classList.contains("open")) {
+  $("acct").classList.toggle("open", open);
+  $("acctBtn").classList.toggle("active", open);
+  $("acctBtn").setAttribute("aria-expanded", open);
+  if (open) { toggleToc(false); toggleSearch(false); toggleMarks(false); toggleTypo(false); acctError(""); showAcct(); }
+}
+async function syncFromPanel() {
+  syncResult = "busy"; showAcct();
+  syncResult = await Sync.syncNow();
+  if (syncResult === "signed-out") acctError("Signed out by the library computer. Sign in again.");
+  showAcct();
+}
+async function acctAuth(form, call) {
+  if (acctBusy) return;
+  acctBusy = true;
+  acctError("");
+  for (const b of form.querySelectorAll("button")) b.disabled = true;
+  try {
+    const r = await call();
+    if (!r.ok) {
+      acctError(r.error === "wait" && r.wait ? `Too many tries. Try again in ${Math.ceil(r.wait / 60)} min.` : ACCT_ERR[r.error] || ACCT_ERR.offline);
+      return;
+    }
+    for (const i of form.querySelectorAll("input[type=password]")) i.value = "";
+    await syncFromPanel();   // the first sync merges this device's data with the account's: nothing is lost
+  } finally {
+    acctBusy = false;
+    for (const b of form.querySelectorAll("button")) b.disabled = false;
+  }
+}
+$("acctSignIn").onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, login = f.elements.login.value.trim(), pw = f.elements.password.value;
+  if (!login || !pw) return acctError("Enter your email and password.");
+  acctAuth(f, () => Sync.login(login, pw));
+};
+$("acctCreate").onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, login = f.elements.login.value.trim(), pw = f.elements.password.value, code = f.elements.code.value.trim();
+  if (!login || !pw) return acctError("Enter an email and a password.");
+  if (pw !== f.elements.password2.value) return acctError("The passwords don't match.");
+  if (!code) return acctError("Enter the library code: it is shown in the library computer's launcher window.");
+  acctAuth(f, () => Sync.register(login, pw, code));
+};
+$("acct").querySelector(".tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-tab]");
+  if (b) { acctTab = b.dataset.tab; acctError(""); showAcct(); }
+});
+$("acct").addEventListener("keydown", e => {   // typing here never turns pages
+  e.stopPropagation();
+  if (e.key === "Escape") { e.preventDefault(); toggleAcct(false); }
+});
+$("acctSync").onclick = () => { acctError(""); syncFromPanel(); };
+$("acctSignOut").onclick = async () => { await Sync.logout(); syncResult = ""; acctError(""); showAcct();
+  // a library behind the sign-in (the network launcher) is closed now: show its sign-in page
+  try { if ((await fetch(location.href, { cache: "no-store" })).status === 401) location.reload(); } catch {}
+};
+$("acctBtn").onclick = e => { e.stopPropagation(); toggleAcct(); };
+if (Sync.available()) $("acctBtn").classList.remove("hidden");   // secure pages only: a password never crosses the Wi-Fi in the clear
+
+// Drag & drop a file anywhere on the page
+document.addEventListener("dragover", e => { e.preventDefault(); $("start").classList.add("drag"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) $("start").classList.remove("drag"); });
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  $("start").classList.remove("drag");
+  openFile(e.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>
