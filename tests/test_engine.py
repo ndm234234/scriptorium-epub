@@ -166,6 +166,22 @@ class EngineInstallTest(unittest.TestCase):
         self.assertEqual(eng.latex_to_mathml(engine, [("a", False)], runner=broken), [None])
         self.assertEqual(eng.latex_to_mathml(engine, [], runner=broken), [])
 
+    def test_mathml_is_made_well_formed(self):
+        """latex2mathml writes LaTeX's alignment mark as a bare <mi>&</mi>: a book of 594 pages
+        failed its check at the end because of it."""
+        import json as _json
+        aligned = ('<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>y</mi>'
+                   '<mi>&</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math>')
+        written = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>a</mi><mi>&#x00026;</mi></math>'
+        broken = '<math><mi>a & b</mi></math>'
+        runner = lambda args, **kw: subprocess.CompletedProcess(
+            args, 0, _json.dumps([aligned, written, broken]).encode(), b"")
+        engine = eng.Engine(Path("/e/python"), Path("/e/marker"), Path("/e/llama"))
+        out = eng.latex_to_mathml(engine, [("y &= 1", True), ("a \\&", False), ("?", False)], runner=runner)
+        self.assertEqual(out[0], aligned.replace("<mi>&</mi>", ""))
+        self.assertEqual(out[1], written, "a written & stays")
+        self.assertIsNone(out[2], "not XML: the formula stays LaTeX text")
+
     def test_failed_venv_suggests_package(self):
         engine, _, _ = self.install(runner=FakeRunner(self.root, fail_on="-m venv"))
         self.assertIsNone(engine)

@@ -19,6 +19,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -389,6 +390,23 @@ json.dump(out, sys.stdout)
 """
 
 
+def _clean_mathml(mathml) -> str | None:
+    """The converter's MathML made fit for a book, or None when it can't be.
+
+    latex2mathml copies LaTeX's alignment mark (the & of "y &= 1") as a bare <mi>&</mi>, which
+    is not XML: one such formula made the whole book fail its check after hours of reading.
+    It marks a place, not a character to show (a written & comes as &#x00026;), so it goes.
+    Anything else that is not well-formed leaves the formula as LaTeX text."""
+    if not isinstance(mathml, str):
+        return None
+    mathml = mathml.replace("<mi>&</mi>", "")
+    try:
+        ET.fromstring(mathml)
+    except ET.ParseError:
+        return None
+    return mathml
+
+
 def latex_to_mathml(engine: Engine, formulas: list[tuple[str, bool]], runner=subprocess.run) -> list[str | None]:
     """MathML of each (LaTeX, is a block formula); None for one that can't be converted
     (or for all, when the converter is not installed)."""
@@ -400,7 +418,9 @@ def latex_to_mathml(engine: Engine, formulas: list[tuple[str, bool]], runner=sub
         out = json.loads(res.stdout) if res.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         out = None
-    return out if isinstance(out, list) and len(out) == len(formulas) else [None] * len(formulas)
+    if not isinstance(out, list) or len(out) != len(formulas):
+        return [None] * len(formulas)
+    return [_clean_mathml(m) for m in out]
 
 
 # ---------------------------------------------------------------- running Marker
