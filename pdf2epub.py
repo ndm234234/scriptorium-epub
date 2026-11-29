@@ -1234,8 +1234,8 @@ def guess_meta(pdf: Path, info: dict[str, str], args, first_pages: str = "") -> 
             author, title = (s.strip() for s in stem.split(" - ", 1))
         elif not author and (found := author_in_name(stem, first_pages)):
             title, author = found
-        else:
-            title = stem
+        # else: no title found. The bare file name ("Nelson_Bazovaya_matematika_01") is not offered:
+        # Enter took it for the title. Tab still puts it in, to be made into one.
     return args.title or title, args.author if args.author is not None else author
 
 
@@ -1288,37 +1288,46 @@ def tab_completer(suggestion: str):
     return complete
 
 
-def ask(prompt: str, default: str) -> str:
-    """The answer, or the suggestion on Enter; never empty: asked again until something is typed."""
-    default = " ".join(default.split())
+def ask(name: str, suggestion: str, tab: str = "") -> str:
+    """Title or author: the suggestion on Enter, or what is typed; never empty (asked again).
+    Each question says what to press. Tab puts the suggestion (or else `tab`) in, to be changed."""
+    suggestion = " ".join(suggestion.split())
+    tab = suggestion or " ".join(tab.split())
+    what = name.lower()
+    if suggestion:
+        hint = f"«{suggestion}» found — Enter keeps it; or type another and press Enter"
+    else:
+        hint = f"not found — type the {what} and press Enter"
+    if tab:
+        hint += " (Tab puts " + ("it" if suggestion else "the file name") + " in, to edit)"
+    print(f"   {name}: {hint}")
     while True:
-        answer = _ask_once(prompt, default)
-        if answer:
-            return answer
-        print(f"   ⚠️  {prompt.strip()} can't be empty: type it")
+        answer = _ask_once(f"   {name:<6} › ", tab)
+        if answer or suggestion:
+            return answer or suggestion
+        print(f"   ⚠️  The {what} can't be empty: type it and press Enter")
 
 
-def _ask_once(prompt: str, default: str) -> str:
+def _ask_once(prompt: str, tab: str) -> str:
     try:
         import readline             # not on Windows: there Tab does nothing, Enter still keeps the suggestion
     except ImportError:
         readline = None
     if readline is not None:
         old = readline.get_completer(), readline.get_completer_delims()
-        readline.set_completer(tab_completer(default))
+        readline.set_completer(tab_completer(tab))
         readline.set_completer_delims("")           # the whole line is completed, spaces and all
         readline.parse_and_bind("bind ^I rl_complete" if "libedit" in (readline.__doc__ or "")
                                 else "tab: complete")
     try:
-        answer = " ".join(input(f"   {prompt} [{default or '—'}]: ").split())
+        return " ".join(input(prompt).split())
     except EOFError:
         print()
-        raise RuntimeError(f"no {prompt.strip().lower()}: the input ended") from None
+        raise RuntimeError("no " + prompt.strip(" ›").lower() + ": the input ended") from None
     finally:
         if readline is not None:
             readline.set_completer(old[0])
             readline.set_completer_delims(old[1])
-    return answer or default
 
 
 def book_meta(pdf: Path, args) -> tuple[str, str, int]:
@@ -1339,9 +1348,9 @@ def book_meta(pdf: Path, args) -> tuple[str, str, int]:
         first = run(["pdftotext", "-f", "1", "-l", "5", "-enc", "UTF-8", str(pdf), "-"]).stdout.decode("utf-8", "replace")
         title, author = guess_meta(pdf, info, args, first)
     if not saved and not args.yes and sys.stdin.isatty() and (args.title is None or args.author is None):
-        print(f"\n📄 {pdf.name}: Enter keeps the suggestion, Tab puts it in to change it")
+        print(f"\n📄 {pdf.name}")
         if args.title is None:
-            title = ask("Title ", title)
+            title = ask("Title", title, tab=pdf.stem.replace("_", " "))
         if args.author is None:
             author = ask("Author", author)
     title, author = " ".join(title.split()), " ".join(author.split())

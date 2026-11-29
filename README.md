@@ -740,11 +740,18 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
 - **Title and author** come from the PDF properties, or from a file name like
   `Author - Title.pdf`, or `Title Author Name.pdf` / `Author Name Title.pdf` when that name
   (2–4 capitalised words, initials count) stands as a line of its own on the first pages, as
-  on a title page. What is found is only a suggestion: the script always asks for the title
-  and author (Enter keeps the suggestion, Tab puts it in to change it); `--title`/`--author`
-  set them, `--yes` skips the question. Neither may be empty: an empty answer (or only spaces)
-  is asked again, an empty `--title`/`--author` is an error, and with `--yes` (or no terminal) a
-  book whose author is not found is not converted until `--author` gives it.
+  on a title page. A file name with nothing else found (`Quiet_rivers_01.pdf`) is not offered
+  as the title. What is found is only a suggestion: the script always asks for the title and
+  author, and each question says what to press:
+  ```
+     Title: not found — type the title and press Enter (Tab puts the file name in, to edit)
+     Title  ›
+     Author: «Mila Fenwick» found — Enter keeps it; or type another and press Enter (Tab puts it in, to edit)
+     Author ›
+  ```
+  Neither may be empty: an empty answer (or only spaces) is asked again. `--title`/`--author`
+  set them (empty is an error), `--yes` skips the questions; then a book whose title or author
+  is not found is not converted until `--title`/`--author` gives it.
 - **Language** is guessed from the text (Russian, Ukrainian or English); `--lang` sets it.
 - PDF files are only read. A book already in `In/` is skipped unless `--force`;
   a new book is written to a temporary file and checked (every page is valid, every
