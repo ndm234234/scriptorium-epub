@@ -744,6 +744,7 @@ def handle_zip(handler, root):
     except ValueError:
         length = -1
     if length < 0:
+        handler.close_connection = True   # the body, if any, stays unread
         return _zip_page(handler, 400, "This request can't be answered.")
     if length > BODY_LIMIT:
         handler.close_connection = True   # the unread body would corrupt a kept-alive connection
