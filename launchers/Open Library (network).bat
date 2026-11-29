@@ -319,6 +319,8 @@ function ServeZip($rq, $ip, $ua) {
     if ($null -eq $form) { $answer = New-SyncZipPage 400 $SyncZipBad }
     else {
       $plan = Get-SyncZipPlan $root $form.Books   # first: it compiles [LibraryZip]
+      $books = 0   # for the window: the books, not Not found.txt
+      if ($plan.Status -eq 200) { foreach ($e in $plan.Entries) { if ($e.Book) { $books++ } } }
       if ($plan.Status -ne 200) { $answer = New-SyncZipPage $plan.Status $plan.Message }
       elseif (-not [LibraryZip]::TryReserve()) { $answer = New-SyncZipPage 503 $SyncZipBusy }
       else {
@@ -331,8 +333,6 @@ function ServeZip($rq, $ip, $ua) {
           $rq.Client.SendTimeout = 60000   # per write: a reader that stops for a minute is dropped
           $stream.Write($bytes, 0, $bytes.Length)
         } catch { [LibraryZip]::Release(); throw }   # not handed off: Serve closes the connection
-        $books = 0
-        foreach ($e in $plan.Entries) { if ($e.Book) { $books++ } }   # not Not found.txt
         $rq.Handed = $true
         [LibraryZip]::Start($stream, $plan.Entries, $rq.Client)   # always releases the slot and closes the client
         Say "v $ip · $(DeviceKind $ua) — ZIP of $books books"

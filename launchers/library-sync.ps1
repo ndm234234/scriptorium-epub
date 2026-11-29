@@ -1019,8 +1019,9 @@ $global:SyncZipBusy = 'The library is sending other ZIP files right now. Try aga
 #   LibraryZip.Write: the archive of the entries (from Get-SyncZipPlan) to the stream; an IOException
 #     if a book changed since it was planned (size or last-write time) - the caller then closes the
 #     connection, as the promised Content-Length can't be kept
-#   LibraryZip.Start: Write on a background thread; then always Release() and closer.Dispose(). From
-#     the call on, Start owns the slot and the closer (also if the thread can't start).
+#   LibraryZip.Start: Write on a background thread; then always Release() and closer.Dispose() (an
+#     HttpListenerResponse closer is first aborted if not all bytes were sent). From the call on,
+#     Start owns the slot and the closer (also if the thread can't start).
 $global:SyncZipSource = @'
 using System;
 using System.IO;
@@ -1257,6 +1258,7 @@ public static class LibraryZip
         }
         catch (Exception)
         {
+            Abort(closer);
             Finish(closer);
             throw;
         }
@@ -1264,9 +1266,23 @@ public static class LibraryZip
 
     private static void Run(Stream output, LibraryZipEntry[] entries, IDisposable closer)
     {
-        try { Write(output, entries); }
+        bool done = false;
+        try { Write(output, entries); done = true; }
         catch (Exception) { }
-        finally { Finish(closer); }
+        finally
+        {
+            if (!done) Abort(closer);
+            Finish(closer);
+        }
+    }
+
+    // Not all bytes sent: cut the connection. An HttpListenerResponse can't be closed short (its
+    // Dispose throws before the request ends, and the download would stall), so it is aborted; a
+    // TcpClient is simply closed by Finish. Dispose after Abort does nothing.
+    private static void Abort(IDisposable closer)
+    {
+        System.Net.HttpListenerResponse r = closer as System.Net.HttpListenerResponse;
+        if (r != null) { try { r.Abort(); } catch (Exception) { } }
     }
 
     private static void Finish(IDisposable closer)

@@ -93,7 +93,11 @@ function ServeZip($ctx, $state) {
           $res.AddHeader('Content-Disposition', (Get-SyncZipDisposition (Get-SyncZipFileName $form.Name)))
           $res.AddHeader('Cache-Control', 'no-store')
           $out = $res.OutputStream
-        } catch { [LibraryZip]::Release(); throw }   # not handed off: Serve answers 500 and closes
+        } catch {   # not handed off: give the slot back and cut the connection (a response with
+          [LibraryZip]::Release()   # its ContentLength64 set can't be closed short: Close would throw)
+          try { $res.Abort() } catch {}
+          throw
+        }
         $state.Handed = $true
         [LibraryZip]::Start($out, $plan.Entries, $res)   # always releases the slot and closes $res
         return
