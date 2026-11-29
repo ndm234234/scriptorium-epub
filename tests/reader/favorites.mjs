@@ -16,6 +16,9 @@
 //   6. a card's folder line never names Favorites; a folder named "favorites" is refused
 //   7. two phones, one account: a star on A shows on B; A unstars, B (offline) stars another book:
 //      after both sync, Favorites holds only B's book on both
+//   9. the keyboard: Space and Enter on a star keep the focus on that star (no book page); unstarred inside
+//      Favorites the focus goes to the next card's star, else the previous one's, else the Favorites chip
+//  10. an empty open Favorites: its ⋯ menu takes the focus and Esc closes it; opened as file://, Favorites has no ⋯
 //   8. dark theme: the empty star's background is the cloud's (computed style equal)
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,6 +74,11 @@ const openBook = async (d, n) => {
 };
 const back = async d => { await d.eval("setTimeout(() => history.back())"); await sleep(600); };
 const keys = d => d.eval("[...document.querySelectorAll('#list .book')].map(a => decodeURIComponent(a.dataset.key).split('/').pop()).sort().join()");
+const key = (d, k, code, vk, text) => d.send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) })
+  .then(() => d.send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk }));
+const space = d => key(d, " ", "Space", 32, " "), enter = d => key(d, "Enter", "Enter", 13, "\r");
+const focusStar = (d, n) => d.eval(`${starSel(n)}.focus()`);
+const onStar = (d, n) => d.eval(`document.activeElement === ${starSel(n)}`);
 const PICK = "!document.getElementById('folderPick').hidden";
 const tapFolders = async d => { await tapAt(d, "document.getElementById('folderBtn')", "the Folders button"); try { await d.waitFor(PICK, 2000); } catch {} };
 const rows = d => d.eval("[...document.querySelectorAll('#folderPick label')].map(l => [l.textContent.trim(), l.querySelector('input[type=checkbox]').checked])");
@@ -129,11 +137,18 @@ await shown(d, 0);
 ok(await cards(d) === 0 && await d.eval("!!document.querySelector('#list .empty')"), "unstarred inside Favorites: the list is empty with the empty-folder text");
 ok(await d.eval("document.querySelector('#list .empty').textContent.trim().length") > 0, "the empty text is not blank");
 ok(JSON.stringify(await chips(d)) === JSON.stringify(["Favorites 0", "Unfiled 6", "All"]) && await d.eval("!document.getElementById('folders').hidden"), `the chip stays while open (${(await chips(d)).join(" | ")})`);
+await tapAt(d, "document.querySelector('#folders button.fmore')", "the empty Favorites' ⋯");
+try { await d.waitFor("!document.getElementById('folderMenu').hidden", 2000); } catch {}
+ok(await d.eval("document.activeElement.id") === "folderMenuItems", "empty Favorites: the menu takes the focus");
+await key(d, "Escape", "Escape", 27);
+ok(await d.eval("document.getElementById('folderMenu').hidden"), "empty Favorites: Esc closes the menu");
 await tapChip(d, ""); await shown(d, 6);
 ok(await cards(d) === 6, "All books: 6");
 ok(await d.eval("document.getElementById('folders').hidden") && await d.eval("!document.querySelector('#folders .ffav')"), "All books: the chip and the strip are gone");
 
 // ======== 4. the ⋯ of Favorites
+await d.eval(`localStorage.setItem("epubLibrary:shelves", JSON.stringify({ f1: { name: "To read", named: 1, created: 1, books: {} } }))`);
+await catalog(d);
 await tapStar(d, 1); await tapStar(d, 3);
 await tapChip(d, "~fav"); await shown(d, 2);
 await tapAt(d, "document.querySelector('#folders button.fmore')", "Favorites' ⋯");
@@ -144,9 +159,7 @@ const items = await d.eval("[...document.querySelectorAll('#folderMenu [role=men
 ok(JSON.stringify(items) === JSON.stringify(["Download as ZIP"]), `the menu: only Download as ZIP (${items})`);
 ok(await d.eval("document.activeElement.dataset.act") === "zip", "the focus is on Download as ZIP");
 await d.eval("document.querySelector('#folders button.fmore').click()");
-// a user folder keeps its full menu
-await d.eval(`localStorage.setItem("epubLibrary:shelves", JSON.stringify(Object.assign(JSON.parse(localStorage.getItem("epubLibrary:shelves")), { f1: { name: "To read", named: 1, created: 1, books: {} } })))`);
-await catalog(d);
+// a user folder keeps its full menu, with no reload since Favorites' menu hid Rename and Delete
 await tapChip(d, "f1");
 await tapAt(d, "document.querySelector('#folders button.fmore')", "the user folder's ⋯");
 try { await d.waitFor("!document.getElementById('folderMenu').hidden", 2000); } catch {}
@@ -188,6 +201,29 @@ const err = await d.eval("document.getElementById('folderMenuErr').textContent")
 ok(/already have a folder/i.test(err), `a folder named "favorites" is refused (${err})`);
 ok(Object.values(await stored(d)).filter(f => !f.deleted && /^favorites$/i.test(f.name)).length === 1, "no second Favorites made");
 await d.eval("document.querySelector('#folders button.fadd').click()");
+
+// ======== 9. the keyboard
+{
+  const nobook = () => d.eval("document.getElementById('detail').hidden");
+  await tapChip(d, ""); await shown(d, 6);
+  await focusStar(d, 5); await space(d); await sleep(300);
+  ok(await pressed(d, 5) === "true" && await onStar(d, 5) && await nobook(), "Space on a star: starred, the focus stays on it, no book page");
+  await enter(d); await sleep(300);
+  ok(await pressed(d, 5) === "false" && await onStar(d, 5) && await nobook(), "Enter on a star: unstarred, the focus stays on it, no book page");
+  await space(d); await sleep(300);   // Favorites: books 3 and 5
+  await tapChip(d, "~fav"); await shown(d, 2);
+  await focusStar(d, 3); await space(d); await sleep(300);
+  ok(await cards(d) === 1 && await onStar(d, 5), "unstar inside Favorites: the focus goes to the next card's star");
+  await space(d); await sleep(300);
+  ok(await cards(d) === 0 && await d.eval("document.activeElement === document.querySelector('#folders .fchip[data-folder=\"~fav\"]')"), "the last one: the focus goes to the Favorites chip");
+  await tapChip(d, ""); await shown(d, 6);
+  await focusStar(d, 3); await space(d); await sleep(300); await focusStar(d, 5); await space(d); await sleep(300);
+  await tapChip(d, "~fav"); await shown(d, 2);
+  await focusStar(d, 5); await space(d); await sleep(300);
+  ok(await cards(d) === 1 && await onStar(d, 3), "unstar the last card inside Favorites: the focus goes to the previous card's star");
+  await space(d); await sleep(300);
+  await tapChip(d, ""); await shown(d, 6);
+}
 
 // ======== 8. dark theme
 await C.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
@@ -237,6 +273,19 @@ C.close();
     ok(await keys(x) === book(4), `${who}: Favorites holds only book 4 (${await keys(x)})`);
   }
   A.close(); B.close();
+}
+// ======== 10b. opened as a file: no ZIP, so Favorites has no ⋯
+{
+  const F = await launch({ width: 390, height: 844, touch: true });
+  await F.goto("file://" + join(LIB, "index.html"));
+  await F.waitFor(LISTED, 20000);
+  await F.eval(`localStorage.setItem("epubLibrary:shelves", JSON.stringify({ "~fav": { name: "Favorites", named: 1, created: 1, books: Object.fromEntries(books.slice(0, 1).map(b => [b.id, { time: 1 }])) } }))`);
+  await F.goto("about:blank"); await F.goto("file://" + join(LIB, "index.html")); await F.waitFor(LISTED, 20000);
+  await tapChip(F, "~fav");
+  await sleep(300);
+  ok(await F.eval("!!document.querySelector('#folders .ffav[aria-pressed=true]')"), "file://: Favorites opens");
+  ok(await F.eval("!document.querySelector('#folders .fmore')"), "file://: the open Favorites has no ⋯");
+  F.close();
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

@@ -619,6 +619,7 @@ PAGE = r"""<!DOCTYPE html>
   .ferr:empty { display: none; }
   /* The strip's ＋ and ⋯: a small box under the chip (the menu, a name field, or "Delete …?") */
   #folderMenu { z-index: 26; width: min(300px, calc(100vw - 32px)); gap: 8px; }
+  #folderMenuItems:focus { outline: none; }
   #folderMenu [role=menu] { display: flex; flex-direction: column; gap: 2px; margin: -6px; }
   #folderMenu [role=menuitem] { min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; font: inherit; text-align: left;
                                 color: var(--text); background: none; cursor: pointer; }
@@ -759,7 +760,7 @@ PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 <div id="folderMenu" class="pop" hidden>
-  <div id="folderMenuItems" role="menu" aria-label="Folder">
+  <div id="folderMenuItems" role="menu" aria-label="Folder" tabindex="-1">
     <button type="button" role="menuitem" data-act="rename">Rename</button>
     <button type="button" role="menuitem" data-act="zip"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Download as ZIP</button>
     <button type="button" role="menuitem" data-act="delete" class="danger">Delete folder</button>
@@ -1095,7 +1096,18 @@ function bookClick(b) {
 function starButton(b) {
   const on = Shelves.has(drawn.map, FAV, b.id), label = on ? "Remove from Favorites" : "Add to Favorites";
   return el("button", { class: "fav", type: "button", "aria-pressed": String(on), "aria-label": label, title: label,
-    on: e => { e.preventDefault(); e.stopPropagation(); saveShelves(Shelves.star(shelves(), b.id, !on, Date.now())); } }, icon("star"));
+    on: e => {
+      e.preventDefault(); e.stopPropagation();
+      // the list is drawn anew: the keyboard's place goes to the same star; in the open Favorites an unstarred
+      // card is gone, so to the next card's star, else the previous one's, else the Favorites chip
+      const own = e.currentTarget, had = document.activeElement === own, card = own.closest(".book"), gone = on && drawn.open === FAV;
+      const near = gone && had ? [card.nextElementSibling, card.previousElementSibling].find(x => x && x.matches(".book")) : null;
+      saveShelves(Shelves.star(shelves(), b.id, !on, Date.now()));
+      if (!had) return;
+      const q = key => document.querySelector(`.book[data-key="${CSS.escape(key)}"] .fav`);
+      const to = gone ? (near && q(near.dataset.key)) || $("folders").querySelector('.fchip[data-folder="' + FAV + '"]') : q(b.href);
+      if (to) to.focus({ preventScroll: true });
+    } }, icon("star"));
 }
 function card(b) {
   const cover = el("a", { class: "cover", href: readerUrl(b), title: "About the book" },
@@ -1248,7 +1260,8 @@ function renderFolders(map) {
     "aria-pressed": String((folderId || "") === id), on: () => { if ((folderId || "") !== id) openFolder(id || null); } }, ...label);
   const menuOn = id => String(!$("folderMenu").hidden && menuFor === id);
   // the open folder's chip carries its ⋯ (a button of its own beside it: buttons don't nest)
-  const more = f => el("span", { class: "fopen" }, chip(f.id, ...chipLabel(map, f)),
+  const more = f => f.id === FAV && !/^https?:$/.test(location.protocol) ? chip(f.id, ...chipLabel(map, f))   // its menu is only the ZIP: none on a file
+    : el("span", { class: "fopen" }, chip(f.id, ...chipLabel(map, f)),
     el("button", { class: "chip fmore", type: "button", title: f.id === FAV ? "Download" : "Rename, download or delete",
       "aria-label": (f.id === FAV ? "Download" : "Rename, download or delete") + ` "${f.name}"`,
       "aria-haspopup": "menu", "aria-controls": "folderMenu", "aria-expanded": menuOn(f.id),
@@ -1429,7 +1442,7 @@ function openMenu(id) {
     zip.disabled = !n;
     zip.title = n ? "" : "No books in this folder";
     for (const a of ["rename", "delete"]) $("folderMenuItems").querySelector(`[data-act=${a}]`).hidden = id === FAV;   // Favorites: fixed
-    menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]:not([hidden]):not(:disabled)") || zip);
+    menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]:not([hidden]):not(:disabled)") || $("folderMenuItems"));   // an empty Favorites: only the disabled ZIP, so the menu itself
   }
 }
 // focus: back to the button it came from (when it is still there)
