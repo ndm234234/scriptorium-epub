@@ -311,3 +311,17 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SafeNameTest(unittest.TestCase):
+    def test_fit_for_any_file_system(self):
+        self.assertEqual(pdf2epub.safe_name("Обычная книга"), "Обычная книга", "a usual name stays")
+        self.assertEqual(pdf2epub.safe_name('a:b*c?"<>|/\\'), "abc")
+        self.assertEqual(pdf2epub.safe_name(" . точки . "), "точки")
+        self.assertEqual(pdf2epub.safe_name("///"), "book")
+        self.assertEqual(pdf2epub.safe_name("CON"), "_CON", "a name Windows keeps for itself")
+        self.assertEqual(pdf2epub.safe_name("nul.part"), "_nul.part")
+        long = pdf2epub.safe_name("Я" * 140)
+        self.assertLessEqual(len(long.encode("utf-8")), pdf2epub.NAME_BYTES)
+        self.assertLessEqual(len((long + " (draft).epub.part").encode("utf-8")), 255)
+        self.assertEqual(long, "Я" * 100, "cut between letters, not inside one")

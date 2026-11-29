@@ -100,7 +100,24 @@ def clean_xml_text(data: bytes) -> str:
     return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]", "", text)
 
 
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+NAME_BYTES = 200     # a file name may have 255 bytes; the rest is for " (draft).epub", ".part" and the like
+
+
 def safe_name(name: str) -> str:
+    """A PDF's name made fit for the book's file and work folder, on Windows too: no forbidden
+    characters, no name Windows keeps for itself, and short enough in bytes (a Cyrillic letter
+    takes two) to leave room for the endings put after it."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "", name).strip(" .")
+    if len(name.encode("utf-8")) > NAME_BYTES:
+        name = name.encode("utf-8")[:NAME_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
+    if name.split(".")[0].upper() in WINDOWS_RESERVED:
+        name = "_" + name
+    return name or "book"
+
+
+def _older_safe_name(name: str) -> str:
+    """safe_name before it counted bytes: the work folder of a book stopped then is still found."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")
     return name[:150] or "book"
 

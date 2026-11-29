@@ -462,7 +462,9 @@ def _reading(status, label: str):
 
 def work_dir(pdf: Path, root: Path) -> Path:
     """Where the pages of a book being read are kept until the book is made."""
-    return root / ".pdf2epub-work" / base.safe_name(pdf.stem)
+    work = root / ".pdf2epub-work" / base.safe_name(pdf.stem)
+    older = root / ".pdf2epub-work" / base._older_safe_name(pdf.stem)
+    return older if not work.exists() and older.exists() else work
 
 
 def save_meta(work: Path, sha256: str, title: str, author: str) -> None:

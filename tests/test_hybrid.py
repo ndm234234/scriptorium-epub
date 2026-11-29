@@ -247,6 +247,25 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(text.count("<b>Внимание.</b>"), 1, "the page checked: the accurate reading")
         self.assertFalse(list(self.draft().parent.glob("*.part")))
 
+    def test_long_cyrillic_name_gets_its_draft(self):
+        """A file name may have 255 bytes, and a Cyrillic letter takes two: a PDF named with 125
+        letters had room for its book but not for "<name> (draft).epub"."""
+        pdf = make_pdf(self.dir / ("Я" * 125 + ".pdf"))            # 254 bytes: as long as it can be
+        out = self.out.parent / (hy.base.safe_name(pdf.stem) + ".epub")
+        with mock.patch.object(hy, "ACC_BATCH", 1), self.assertRaises(KeyboardInterrupt) as stopped:
+            self.convert(FakeEngine(interrupt_on=1), pdf=pdf, out=out)
+        self.assertIsNotNone(stopped.exception.draft, "the draft is made")
+        check_epub(stopped.exception.draft)
+        self.convert(FakeEngine(), pdf=pdf, out=out)
+        check_epub(out)
+
+    def test_work_of_a_book_stopped_before_names_counted_bytes_is_found(self):
+        pdf = make_pdf(self.dir / ("Я" * 110 + ".pdf"))            # 150 letters then, 100 now
+        older = self.dir / "In" / ".pdf2epub-work" / hy.base._older_safe_name(pdf.stem)
+        self.assertNotEqual(older, hy.work_dir(pdf, self.dir / "In"))
+        older.mkdir(parents=True)
+        self.assertEqual(hy.work_dir(pdf, self.dir / "In"), older)
+
     def test_draft_kept_out_of_the_sorting(self):
         with mock.patch.object(hy, "ACC_BATCH", 1), self.assertRaises(KeyboardInterrupt):
             self.convert(FakeEngine(interrupt_on=1))
