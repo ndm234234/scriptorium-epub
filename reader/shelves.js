@@ -6,6 +6,8 @@
   'use strict';
 
   var MAX_NAME = 60;
+  var FAV = '~fav';
+  var FAV_NAME = 'Favorites';
 
   function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -32,12 +34,16 @@
       var f = map[id], b = booksOf(f);
       return {
         id: id,
-        name: String(f.name === undefined ? '' : f.name),
+        name: id === FAV ? FAV_NAME : String(f.name === undefined ? '' : f.name),
         books: Object.keys(b).filter(function (bk) {
           return bk !== '__proto__' && isObj(b[bk]) && !b[bk].out && haveBook(bk);
         })
       };
-    }).sort(function (x, y) { return compare(x.name, y.name); });
+    }).sort(function (x, y) {
+      if (x.id === FAV) return -1;
+      if (y.id === FAV) return 1;
+      return compare(x.name, y.name);
+    });
   }
 
   function has_(map, folderId, bookId) {
@@ -51,8 +57,9 @@
     var n = String(name === undefined || name === null ? '' : name).trim();
     if (!n) return { error: 'empty' };
     if (n.length > MAX_NAME) return { error: 'long' };
+    if (compare(FAV_NAME, n) === 0) return { error: 'taken' };
     var taken = liveIds(map).some(function (id) {
-      return id !== exceptId && compare(String(map[id].name), n) === 0;
+      return id !== exceptId && id !== FAV && compare(String(map[id].name), n) === 0;
     });
     return taken ? { error: 'taken' } : { name: n };
   }
@@ -74,6 +81,7 @@
   }
 
   function rename(map, id, name, now, compare) {
+    if (id === FAV) return { error: 'fixed' };
     if (!isObj(map) || id === '__proto__' || !has(map, id) || !isLive(map[id])) return { error: 'missing' };
     var c = checkName(map, name, compare, id);
     if (c.error) return { error: c.error };
@@ -85,7 +93,7 @@
 
   function remove(map, id, now) {
     var out = clone(isObj(map) ? map : {});
-    if (id === '__proto__') return out;
+    if (id === '__proto__' || id === FAV) return out;
     out[id] = { deleted: now };
     return out;
   }
@@ -98,7 +106,15 @@
     return out;
   }
 
+  // Favorites: a built-in folder that is created on the first star and cannot be renamed or deleted.
+  function star(map, bookId, on, now) {
+    var out = clone(isObj(map) ? map : {});
+    if (!isLive(out[FAV])) out[FAV] = { name: FAV_NAME, named: now, created: now, books: {} };
+    return setBook(out, FAV, bookId, on, now);
+  }
+
   globalThis.LibraryShelves = {
+    FAV: FAV, FAV_NAME: FAV_NAME, star: star,
     list: list, has: has_, checkName: checkName, create: create,
     rename: rename, remove: remove, setBook: setBook
   };

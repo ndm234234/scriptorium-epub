@@ -89,3 +89,45 @@ test('inputs are not mutated', () => {
   assert.deepEqual(S.remove(m, r.id, 4)[r.id], { deleted: 4 });
   assert.equal(S.setBook(m, r.id, BOOK, false, 5)[r.id].books[BOOK].out, true);
 });
+
+test('star on an empty map creates Favorites first', () => {
+  let m = S.star({}, BOOK, true, 5);
+  assert.deepEqual(S.list(m, all, compare)[0], { id: '~fav', name: 'Favorites', books: [BOOK] });
+  m = S.create(m, 'Holiday', 6, compare).map;
+  assert.deepEqual(names(m), ['Favorites', 'Holiday']);
+  assert.equal(S.list(m, all, compare)[0].id, '~fav');
+});
+
+test('star off takes the book out', () => {
+  let m = S.star({}, BOOK, true, 5);
+  m = S.star(m, BOOK, false, 8);
+  assert.equal(S.has(m, '~fav', BOOK), false);
+  assert.deepEqual(m['~fav'].books[BOOK], { time: 8, out: true });
+});
+
+test('star on a tombstone revives', () => {
+  const m = S.star({ '~fav': { deleted: 3 } }, BOOK, true, 5);
+  assert.equal(S.has(m, '~fav', BOOK), true);
+  assert.deepEqual(m['~fav'].name, 'Favorites');
+});
+
+test('Favorites is a taken name, is fixed and cannot be removed', () => {
+  assert.equal(S.create({}, 'favorites', 1, compare).error, 'taken');
+  const m = S.star({}, BOOK, true, 1);
+  assert.equal(S.create(m, 'FAVORITES', 2, compare).error, 'taken');
+  assert.equal(S.rename(m, '~fav', 'X', 2, compare).error, 'fixed');
+  assert.deepEqual(S.remove(m, '~fav', 9), m);
+});
+
+test('Favorites lists under its fixed name', () => {
+  const m = S.star({}, BOOK, true, 1);
+  m['~fav'].name = 'Renamed';
+  assert.deepEqual(names(m), ['Favorites']);
+  const r = S.create(m, 'Renamed', 2, compare);
+  assert.ok(r.map);
+});
+
+test('a live Favorites without visible books still lists', () => {
+  const m = S.star({}, BOOK, true, 1);
+  assert.deepEqual(S.list(m, () => false, compare), [{ id: '~fav', name: 'Favorites', books: [] }]);
+});

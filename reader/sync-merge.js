@@ -136,7 +136,12 @@
 
   // A deleted folder stays deleted. Otherwise the later name, the earlier creation, and per book
   // the later entry (at a tie the one taken out) win.
-  function mergeFolder(items) {
+  // Favorites (~fav) cannot be deleted: tombstones are dropped.
+  function mergeFolder(items, id) {
+    if (id === '~fav') {
+      items = items.filter(function (f) { return !isGone(f); });
+      if (!items.length) return { name: 'Favorites', named: 0, created: 0, books: {} };
+    }
     var gone = items.filter(isGone);
     if (gone.length) {
       return { deleted: Math.max.apply(null, gone.map(function (f) { return f.deleted; })) };
@@ -156,7 +161,7 @@
     var out = {};
     keysOf(a, b).forEach(function (id) {
       var items = [get(a, id), get(b, id)].filter(isObj);
-      if (items.length) out[id] = mergeFolder(items);
+      if (items.length) out[id] = mergeFolder(items, id);
     });
     return out;
   }

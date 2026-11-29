@@ -307,3 +307,21 @@ test('pruneTombstones drops old outs and old deleted folders', () => {
   assert.equal(r.old, undefined);
   assert.deepEqual(Object.keys(r[F].books).sort(), ['b', 'c']);
 });
+
+test("shelves: Favorites can't be deleted", () => {
+  const live = { name: 'Favorites', named: 1, created: 1, books: { [BOOK]: { time: 5 } } };
+  const a = doc({ shelves: { '~fav': live } });
+  const b = doc({ shelves: { '~fav': { deleted: 9 } } });
+  assert.deepEqual(both(a, b)['~fav'].books, { [BOOK]: { time: 5 } });
+  assert.equal(both(b, a)['~fav'].deleted, undefined);
+  const t = both(b, doc({ shelves: { '~fav': { deleted: 4 } } }));
+  assert.deepEqual(t['~fav'], { name: 'Favorites', named: 0, created: 0, books: {} });
+});
+
+test('shelves: star on then off at the same time on two devices', () => {
+  const f = (e) => ({ name: 'Favorites', named: 1, created: 1, books: { [BOOK]: e } });
+  const a = doc({ shelves: { '~fav': f({ time: 5 }) } });
+  const b = doc({ shelves: { '~fav': f({ time: 5, out: true }) } });
+  assert.deepEqual(both(a, b)['~fav'].books[BOOK], { time: 5, out: true });
+  assert.deepEqual(both(b, a)['~fav'].books[BOOK], { time: 5, out: true });
+});
