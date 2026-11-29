@@ -17,6 +17,14 @@
 #   Get-SyncCode $store                                   -> the library code (made on first call)
 #   New-SyncError $status $name                           -> an error answer (400/413 before routing)
 #   $SyncBodyLimit                                        -> 8 MB; a longer body is answered 413
+# Folder ZIP (POST /__zip; the same bytes as library_sync.py):
+#   ConvertFrom-SyncForm $body                            -> @{ Name; Books = [string[]] }, or $null (400)
+#   Get-SyncZipPlan $root $files                          -> @{ Status = 200; Entries; Missing; Size } or
+#                                                            @{ Status = 400|404|413; Message }
+#   Get-SyncZipFileName $folder, Get-SyncZipDisposition $fileName -> the archive's name, its header
+#   New-SyncZipPage $status $message                      -> an HTML error answer @{ Status; Type; Body }
+#   [LibraryZip]::TryReserve(), Release(), Write($stream, $plan.Entries), Start($stream, $plan.Entries, $closer)
+#   $SyncZipBusy                                          -> the 503 text when TryReserve() says no
 #
 # Windows PowerShell 5.1 only: no ??, no ternary, no -Parallel, no -AsHashtable. ASCII only (5.1
 # reads a .ps1 without BOM in the ANSI code page).
@@ -991,4 +999,496 @@ function Invoke-SyncRoute($store, [string]$method, [string]$path, [hashtable]$he
     if ($null -ne $name) { return (New-SyncError 500 'corrupt file' (', "file": ' + (ConvertTo-SyncJsonString $name))) }
     return (New-SyncError 500 'server error')
   }
+}
+
+# ---- Folder ZIP (POST /__zip): the twin of the "Folder ZIP" section of library_sync.py. Both
+# servers write the same bytes: a stored ZIP (no compression, no ZIP64) of the chosen books, each
+# with a data descriptor, then "Not found.txt" listing the paths that were not found.
+
+$global:SyncZipMax = [long]4294967295   # ZIP_MAX: no ZIP64, so the archive stays below 4 GB
+$global:SyncZipMaxEntries = 65535       # ZIP_MAX_ENTRIES; Not found.txt counts too
+$global:SyncZipNotFound = 'Not found.txt'
+$global:SyncZipBad = 'This request can''t be answered.'
+$global:SyncZipNone = 'None of the books of this folder were found on the library computer. Rebuild the catalog.'
+$global:SyncZipTooLarge = 'This folder is too large for one ZIP (4 GB at most). Split it into smaller folders.'
+$global:SyncZipBusy = 'The library is sending other ZIP files right now. Try again in a minute.'
+
+# The writer, in C# so a big book streams at disk speed. C# 5 (the csc of .NET Framework), ASCII.
+#   LibraryZip.TryReserve / Release: at most Slots archives at once (the caller answers 503)
+#   LibraryZip.Write: the archive of the entries (from Get-SyncZipPlan) to the stream; an IOException
+#     if a book changed since it was planned (size or last-write time) - the caller then closes the
+#     connection, as the promised Content-Length can't be kept
+#   LibraryZip.Start: Write on a background thread; then always Release() and closer.Dispose(). From
+#     the call on, Start owns the slot and the closer (also if the thread can't start).
+$global:SyncZipSource = @'
+using System;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+public sealed class LibraryZipEntry
+{
+    public string Path, Name;
+    public long Size, MtimeTicks;
+    public ushort Time, Date;
+    public bool Book;
+    public byte[] Data;
+}
+
+public static class LibraryZip
+{
+    public const int Piece = 65536;
+    public const int Slots = 3;
+    private static int busy;
+    private static readonly uint[] CrcTable = MakeCrcTable();
+    private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+
+    private static uint[] MakeCrcTable()
+    {
+        uint[] table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            uint c = n;
+            for (int k = 0; k < 8; k++)
+            {
+                if ((c & 1u) != 0) c = 0xEDB88320u ^ (c >> 1);
+                else c = c >> 1;
+            }
+            table[n] = c;
+        }
+        return table;
+    }
+
+    // CRC-32 as zlib.crc32: crc of the data so far in, crc including these bytes out
+    public static uint Crc32(uint crc, byte[] data, int offset, int count)
+    {
+        uint c = crc ^ 0xFFFFFFFFu;
+        int end = offset + count;
+        for (int i = offset; i < end; i++) c = CrcTable[(c ^ data[i]) & 0xFFu] ^ (c >> 8);
+        return c ^ 0xFFFFFFFFu;
+    }
+
+    public static bool TryReserve()
+    {
+        while (true)
+        {
+            int now = Interlocked.CompareExchange(ref busy, 0, 0);
+            if (now >= Slots) return false;
+            if (Interlocked.CompareExchange(ref busy, now + 1, now) == now) return true;
+        }
+    }
+
+    public static void Release()
+    {
+        while (true)
+        {
+            int now = Interlocked.CompareExchange(ref busy, 0, 0);
+            if (now <= 0) return;
+            if (Interlocked.CompareExchange(ref busy, now - 1, now) == now) return;
+        }
+    }
+
+    private static void Put16(byte[] b, int at, int v)
+    {
+        b[at] = (byte)(v & 0xFF);
+        b[at + 1] = (byte)((v >> 8) & 0xFF);
+    }
+
+    private static void Put32(byte[] b, int at, uint v)
+    {
+        b[at] = (byte)(v & 0xFFu);
+        b[at + 1] = (byte)((v >> 8) & 0xFFu);
+        b[at + 2] = (byte)((v >> 16) & 0xFFu);
+        b[at + 3] = (byte)((v >> 24) & 0xFFu);
+    }
+
+    private static byte[] LocalHeader(byte[] name, int flags, int time, int date, uint crc, uint size)
+    {
+        byte[] b = new byte[30 + name.Length];
+        Put32(b, 0, 0x04034B50u);
+        Put16(b, 4, 20);
+        Put16(b, 6, flags);
+        Put16(b, 8, 0);
+        Put16(b, 10, time);
+        Put16(b, 12, date);
+        Put32(b, 14, crc);
+        Put32(b, 18, size);
+        Put32(b, 22, size);
+        Put16(b, 26, name.Length);
+        Put16(b, 28, 0);
+        Buffer.BlockCopy(name, 0, b, 30, name.Length);
+        return b;
+    }
+
+    private static byte[] CentralHeader(byte[] name, int flags, int time, int date, uint crc, uint size, uint offset)
+    {
+        byte[] b = new byte[46 + name.Length];
+        Put32(b, 0, 0x02014B50u);
+        Put16(b, 4, 20);
+        Put16(b, 6, 20);
+        Put16(b, 8, flags);
+        Put16(b, 10, 0);
+        Put16(b, 12, time);
+        Put16(b, 14, date);
+        Put32(b, 16, crc);
+        Put32(b, 20, size);
+        Put32(b, 24, size);
+        Put16(b, 28, name.Length);
+        Put16(b, 30, 0);
+        Put16(b, 32, 0);
+        Put16(b, 34, 0);
+        Put16(b, 36, 0);
+        Put32(b, 38, 0u);
+        Put32(b, 42, offset);
+        Buffer.BlockCopy(name, 0, b, 46, name.Length);
+        return b;
+    }
+
+    private static void Put(Stream output, byte[] data, int count, ref long offset)
+    {
+        output.Write(data, 0, count);
+        offset += count;
+    }
+
+    private static IOException Changed(LibraryZipEntry e, Exception inner)
+    {
+        return new IOException("A book changed while it was being sent: " + e.Name, inner);
+    }
+
+    // Sends the book in pieces; its CRC-32. Throws if it is not exactly as planned.
+    private static uint SendBook(Stream output, LibraryZipEntry e, byte[] buf, ref long offset)
+    {
+        uint crc = 0;
+        try
+        {
+            using (FileStream f = new FileStream(e.Path, FileMode.Open, FileAccess.Read,
+                                                 FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
+            {
+                long left = e.Size;
+                while (left > 0)
+                {
+                    int want = Piece;
+                    if (left < Piece) want = (int)left;
+                    int got = f.Read(buf, 0, want);
+                    if (got <= 0) throw Changed(e, null);
+                    crc = Crc32(crc, buf, 0, got);
+                    Put(output, buf, got, ref offset);
+                    left -= got;
+                }
+                if (f.Read(buf, 0, 1) > 0) throw Changed(e, null);
+            }
+            FileInfo now = new FileInfo(e.Path);
+            if (!now.Exists || now.Length != e.Size || now.LastWriteTimeUtc.Ticks != e.MtimeTicks) throw Changed(e, null);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Changed(e, ex);
+        }
+        return crc;
+    }
+
+    public static void Write(Stream output, LibraryZipEntry[] entries)
+    {
+        if (output == null) throw new ArgumentNullException("output");
+        if (entries == null) throw new ArgumentNullException("entries");
+        MemoryStream central = new MemoryStream();
+        long offset = 0;
+        int count = 0;
+        byte[] buf = new byte[Piece];
+        foreach (LibraryZipEntry e in entries)
+        {
+            byte[] name = Utf8.GetBytes(e.Name);
+            uint start = (uint)offset;
+            uint crc;
+            uint size;
+            int flags;
+            if (e.Book)
+            {
+                flags = 0x0808;
+                size = (uint)e.Size;
+                byte[] head = LocalHeader(name, flags, e.Time, e.Date, 0u, size);
+                Put(output, head, head.Length, ref offset);
+                crc = SendBook(output, e, buf, ref offset);
+                byte[] d = new byte[16];
+                Put32(d, 0, 0x08074B50u);
+                Put32(d, 4, crc);
+                Put32(d, 8, size);
+                Put32(d, 12, size);
+                Put(output, d, d.Length, ref offset);
+            }
+            else
+            {
+                flags = 0x0800;
+                byte[] data = e.Data;
+                if (data == null) data = new byte[0];
+                size = (uint)data.Length;
+                crc = Crc32(0u, data, 0, data.Length);
+                byte[] head = LocalHeader(name, flags, e.Time, e.Date, crc, size);
+                Put(output, head, head.Length, ref offset);
+                Put(output, data, data.Length, ref offset);
+            }
+            byte[] c = CentralHeader(name, flags, e.Time, e.Date, crc, size, start);
+            central.Write(c, 0, c.Length);
+            count++;
+        }
+        long cdOffset = offset;
+        byte[] cd = central.ToArray();
+        Put(output, cd, cd.Length, ref offset);
+        byte[] end = new byte[22];
+        Put32(end, 0, 0x06054B50u);
+        Put16(end, 4, 0);
+        Put16(end, 6, 0);
+        Put16(end, 8, count);
+        Put16(end, 10, count);
+        Put32(end, 12, (uint)cd.Length);
+        Put32(end, 16, (uint)cdOffset);
+        Put16(end, 20, 0);
+        Put(output, end, end.Length, ref offset);
+        output.Flush();
+    }
+
+    public static void Start(Stream output, LibraryZipEntry[] entries, IDisposable closer)
+    {
+        try
+        {
+            Thread t = new Thread(() => Run(output, entries, closer)) { IsBackground = true };
+            t.Start();
+        }
+        catch (Exception)
+        {
+            Finish(closer);
+            throw;
+        }
+    }
+
+    private static void Run(Stream output, LibraryZipEntry[] entries, IDisposable closer)
+    {
+        try { Write(output, entries); }
+        catch (Exception) { }
+        finally { Finish(closer); }
+    }
+
+    private static void Finish(IDisposable closer)
+    {
+        try { Release(); } catch (Exception) { }
+        try { if (closer != null) closer.Dispose(); } catch (Exception) { }
+    }
+}
+'@
+
+function Initialize-SyncZip {
+  if (-not ('LibraryZip' -as [type])) { Add-Type -TypeDefinition $global:SyncZipSource }
+}
+
+# True if a book path as sent is acceptable (library_sync._zip_segments): relative, "/"-separated,
+# no empty, "." or ".." segment, nothing in .sync, ends with .epub (any case)
+function Test-SyncZipPath([string]$path) {
+  if ([string]::IsNullOrEmpty($path)) { return $false }
+  if ($path.IndexOf([char]0) -ge 0 -or $path.IndexOf([char]92) -ge 0 -or $path.IndexOf([char]58) -ge 0 -or
+      $path[0] -eq [char]47) { return $false }
+  foreach ($seg in $path.Split([char]47)) {
+    if ($seg.Length -eq 0 -or $seg -ceq '.' -or $seg -ceq '..') { return $false }
+  }
+  if (Test-SyncPrivate ('/' + $path)) { return $false }
+  return $path.ToLowerInvariant().EndsWith('.epub', [StringComparison]::Ordinal)
+}
+
+# DOS @{ Time; Date } of a local time; before 1980 and after 2107 as in library_sync._dos_time
+function Get-SyncDosTime([DateTime]$t) {
+  if ($t.Year -lt 1980) { return @{ Time = 0; Date = 0x0021 } }
+  if ($t.Year -gt 2107) { return @{ Time = 0xBF7D; Date = 0xFF9F } }
+  return @{
+    Time = (($t.Hour -shl 11) -bor ($t.Minute -shl 5) -bor ($t.Second -shr 1))
+    Date = ((($t.Year - 1980) -shl 9) -bor ($t.Month -shl 5) -bor $t.Day)
+  }
+}
+
+# The archive of the requested book paths (library_sync.zip_plan):
+#   @{ Status = 200; Entries = [LibraryZipEntry[]] (books, then Not found.txt); Missing; Size }
+#   or @{ Status = 400|404|413; Message }
+# Every path is checked (400) before any file is looked at; a repeated path counts once (the first).
+function Get-SyncZipPlan([string]$root, [string[]]$files) {
+  Initialize-SyncZip
+  if ($null -eq $files) { $files = New-Object string[] 0 }
+  foreach ($path in $files) {
+    if (-not (Test-SyncZipPath $path)) { return @{ Status = 400; Message = $global:SyncZipBad } }
+  }
+  $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+  $used = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+  $entries = New-Object Collections.ArrayList
+  $missing = New-Object 'Collections.Generic.List[string]'
+  foreach ($path in $files) {
+    if (-not $seen.Add($path)) { continue }
+    $fi = $null
+    try {
+      $full = [IO.Path]::Combine($root, $path.Replace('/', '\'))
+      if ([IO.File]::Exists($full) -and -not (Test-SyncPrivateFile $root $full)) {
+        $info = [IO.FileInfo]::new($full)
+        $size = $info.Length
+        $utc = $info.LastWriteTimeUtc
+        $local = $utc.ToLocalTime()
+        $fi = $info
+      }
+    } catch { $fi = $null }   # a name Windows can't open (con.epub, ...) is missing too
+    if ($null -eq $fi) { [void]$missing.Add($path); continue }
+    $seg = $path.Substring($path.LastIndexOf([char]47) + 1)
+    $name = $seg
+    $n = 1
+    while ($used.Contains($name.ToLowerInvariant())) {
+      $n++
+      $name = $seg.Substring(0, $seg.Length - 5) + ' (' + $n + ').epub'
+    }
+    [void]$used.Add($name.ToLowerInvariant())
+    $dos = Get-SyncDosTime $local
+    $e = New-Object LibraryZipEntry
+    $e.Path = $full
+    $e.Name = $name
+    $e.Size = $size
+    $e.MtimeTicks = $utc.Ticks
+    $e.Time = $dos.Time
+    $e.Date = $dos.Date
+    $e.Book = $true
+    [void]$entries.Add($e)
+  }
+  if ($entries.Count -eq 0) { return @{ Status = 404; Message = $global:SyncZipNone } }
+  $total = [long]22
+  foreach ($e in $entries) {
+    $nb = [long]$global:SyncUtf8.GetByteCount($e.Name)
+    $total += 30 + $nb + $e.Size + 16 + 46 + $nb
+  }
+  $count = $entries.Count
+  if ($missing.Count -gt 0) {
+    $sb = New-Object Text.StringBuilder
+    foreach ($m in $missing) { [void]$sb.Append($m); [void]$sb.Append("`r`n") }
+    $data = $global:SyncUtf8.GetBytes($sb.ToString())
+    $e = New-Object LibraryZipEntry
+    $e.Name = $global:SyncZipNotFound
+    $e.Size = $data.Length
+    $e.Time = 0
+    $e.Date = 0x0021
+    $e.Book = $false
+    $e.Data = $data
+    [void]$entries.Add($e)
+    $count++
+    $total += 2 * $global:SyncZipNotFound.Length + 76 + $data.Length
+  }
+  if ($total -gt $global:SyncZipMax -or $count -gt $global:SyncZipMaxEntries) {
+    return @{ Status = 413; Message = $global:SyncZipTooLarge }
+  }
+  return @{ Status = 200; Entries = [LibraryZipEntry[]]$entries.ToArray(); Missing = [string[]]$missing.ToArray(); Size = $total }
+}
+
+# One form value as Python's unquote(errors='strict') after '+' -> ' ': %XX in runs of ASCII
+# characters are decoded as strict UTF-8 per run; a % not followed by two hex digits stays. $null
+# if a run is not valid UTF-8.
+function ConvertFrom-SyncFormPart([string]$s) {
+  $s = $s.Replace('+', ' ')
+  if ($s.IndexOf([char]37) -lt 0) { return $s }
+  $out = New-Object Text.StringBuilder
+  $run = New-Object IO.MemoryStream
+  $i = 0
+  while ($i -le $s.Length) {
+    $c = -1
+    if ($i -lt $s.Length) { $c = [int]$s[$i] }
+    if ($c -lt 0 -or $c -ge 0x80) {
+      if ($run.Length -gt 0) {
+        try { [void]$out.Append($global:SyncUtf8.GetString($run.ToArray())) } catch { return $null }
+        $run.SetLength(0)
+      }
+      if ($c -ge 0) { [void]$out.Append([char]$c) }
+      $i++
+      continue
+    }
+    if ($c -eq 37 -and $i + 2 -lt $s.Length -and [Uri]::IsHexDigit($s[$i + 1]) -and [Uri]::IsHexDigit($s[$i + 2])) {
+      $run.WriteByte([Convert]::ToByte($s.Substring($i + 1, 2), 16))
+      $i += 3
+    } else {
+      $run.WriteByte([byte]$c)
+      $i++
+    }
+  }
+  return $out.ToString()
+}
+
+# The /__zip form body (application/x-www-form-urlencoded, as Python's parse_qsl with
+# keep_blank_values and strict decoding): @{ Name (the first `name`, or ''); Books (every `book`) },
+# or $null if the body or a field is not valid UTF-8
+function ConvertFrom-SyncForm([byte[]]$body) {
+  if ($null -eq $body) { $body = New-Object byte[] 0 }
+  try { $text = $global:SyncUtf8.GetString($body) } catch { return $null }
+  $name = $null
+  $books = New-Object 'Collections.Generic.List[string]'
+  foreach ($pair in $text.Split([char]38)) {
+    if ($pair.Length -eq 0) { continue }
+    $i = $pair.IndexOf([char]61)
+    if ($i -lt 0) { $k = $pair; $v = '' } else { $k = $pair.Substring(0, $i); $v = $pair.Substring($i + 1) }
+    $k = ConvertFrom-SyncFormPart $k
+    $v = ConvertFrom-SyncFormPart $v
+    if ($null -eq $k -or $null -eq $v) { return $null }
+    if ($k -ceq 'name') {
+      if ($null -eq $name) { $name = $v }
+    } elseif ($k -ceq 'book') {
+      [void]$books.Add($v)
+    }
+  }
+  if ($null -eq $name) { $name = '' }
+  return @{ Name = $name; Books = [string[]]$books.ToArray() }
+}
+
+# The first $max code points of $s (a surrogate pair is one, as in Python)
+function Get-SyncCodePoints([string]$s, [int]$max) {
+  $cut = 0
+  $count = 0
+  while ($cut -lt $s.Length -and $count -lt $max) {
+    if ([char]::IsHighSurrogate($s[$cut]) -and $cut + 1 -lt $s.Length -and [char]::IsLowSurrogate($s[$cut + 1])) { $cut += 2 }
+    else { $cut += 1 }
+    $count++
+  }
+  return $s.Substring(0, $cut)
+}
+
+# The archive's file name (library_sync.zip_file_name): unsafe characters become _, at most 100
+# characters, no leading or trailing spaces and dots; "Folder" if nothing is left
+function Get-SyncZipFileName([string]$folder) {
+  if ($null -eq $folder) { $folder = '' }
+  $trim = [char[]]@(' ', '.')
+  $name = [regex]::Replace($folder, '[\\/:*?"<>|\x00-\x1f]', '_').Trim($trim)
+  $name = (Get-SyncCodePoints $name 100).Trim($trim)
+  if ($name.Length -eq 0) { $name = 'Folder' }
+  return $name + '.zip'
+}
+
+# The Content-Disposition value (library_sync.zip_disposition): an ASCII fallback name plus the
+# UTF-8 name, percent-encoded (RFC 5987)
+function Get-SyncZipDisposition([string]$fileName) {
+  $ascii = New-Object Text.StringBuilder
+  $i = 0
+  while ($i -lt $fileName.Length) {
+    $ch = $fileName[$i]
+    if ([char]::IsHighSurrogate($ch) -and $i + 1 -lt $fileName.Length -and [char]::IsLowSurrogate($fileName[$i + 1])) {
+      [void]$ascii.Append('_')
+      $i += 2
+      continue
+    }
+    if ([int]$ch -gt 0x7E -or [int]$ch -eq 34) { [void]$ascii.Append('_') } else { [void]$ascii.Append($ch) }
+    $i++
+  }
+  $quoted = New-Object Text.StringBuilder
+  foreach ($b in $global:SyncUtf8.GetBytes($fileName)) {
+    if (($b -ge 0x41 -and $b -le 0x5A) -or ($b -ge 0x61 -and $b -le 0x7A) -or ($b -ge 0x30 -and $b -le 0x39) -or
+        $b -eq 0x2D -or $b -eq 0x2E -or $b -eq 0x5F -or $b -eq 0x7E) {
+      [void]$quoted.Append([char]$b)
+    } else {
+      [void]$quoted.Append('%' + $b.ToString('X2'))
+    }
+  }
+  return 'attachment; filename="' + $ascii.ToString() + '"; filename*=UTF-8' + "''" + $quoted.ToString()
+}
+
+# An HTML error page for the ZIP route (library_sync._zip_page): @{ Status; Type; Body }
+function New-SyncZipPage([int]$status, [string]$message) {
+  $m = $message.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;').Replace("'", '&#x27;')
+  $html = '<!doctype html><meta charset=utf-8><title>Library</title><p>' + $m +
+          '</p><p><a href="./">Back to the library</a></p>'
+  return @{ Status = $status; Type = 'text/html; charset=utf-8'; Body = $global:SyncUtf8.GetBytes($html) }
 }
