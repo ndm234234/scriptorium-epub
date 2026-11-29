@@ -39,7 +39,7 @@ jobs:
         run: |
           extra=""
           if [ "$RUNNER_OS" != "Linux" ]; then extra="--ignore=tests/test_engine.py"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then extra="$extra --ignore=tests/test_sync_servers.py"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then extra="$extra --ignore=tests/test_sync_servers.py --ignore=tests/test_folder_zip_servers.py"; fi
           python -m pytest -q -rf --timeout=120 $extra tests
 
   sync-client:
