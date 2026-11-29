@@ -210,3 +210,16 @@ def test_network_bat_shuts_everything_before_a_sign_in():
     assert "UnescapeDataString($target.Split('?')[0])" in g
     assert "'^\\[::1\\](:\\d+)?\\z'" in local[:local.index("\n}\n")]
     assert "Secure" in PS1.read_text(encoding="utf-8").split("$global:SyncCookieAttrs = ")[1].split("\n")[0]
+
+
+@pytest.mark.parametrize("path", BATS, ids=lambda p: p.name)
+def test_bats_route_zip(path):
+    code = _code_only(_powershell(path))
+    text = _powershell(path)
+    assert "'/__zip'" in text and "[LibraryZip]::Start" in code
+    # the plan compiles [LibraryZip], so it must come before the reservation
+    serve_zip = text[text.index("function ServeZip("):]
+    serve_zip = serve_zip[:serve_zip.index("\n}\n")]
+    assert serve_zip.index("Get-SyncZipPlan $root") < serve_zip.index("[LibraryZip]::TryReserve()")
+    assert serve_zip.index("[LibraryZip]::TryReserve()") < serve_zip.index("[LibraryZip]::Start(")
+    assert "[LibraryZip]::Release()" in serve_zip and "Handed = $true" in serve_zip

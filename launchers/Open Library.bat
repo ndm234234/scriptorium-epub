@@ -28,6 +28,19 @@ function Send($res, [byte[]]$bytes, $type) {
   $res.OutputStream.Write($bytes, 0, $bytes.Length)
 }
 
+# The request body by Content-Length ($length -1, not given: none); shorter if the connection ends early
+function ReadBody($req, [long]$length) {
+  $body = New-Object byte[] ([Math]::Max([long]0, $length))
+  $off = 0
+  while ($off -lt $body.Length) {
+    $n = $req.InputStream.Read($body, $off, $body.Length - $off)
+    if ($n -le 0) { break }
+    $off += $n
+  }
+  if ($off -lt $body.Length) { $short = New-Object byte[] $off; [Array]::Copy($body, $short, $off); $body = $short }
+  return ,$body
+}
+
 # A /__sync/ request: body by Content-Length (413 over the limit), answer from the store
 function ServeSync($ctx) {
   $req = $ctx.Request; $res = $ctx.Response
@@ -36,14 +49,7 @@ function ServeSync($ctx) {
     $answer = New-SyncError 413 'too large'
     $res.KeepAlive = $false        # the unread body would corrupt a kept-alive connection
   } else {
-    $body = New-Object byte[] ([Math]::Max([long]0, $length))
-    $off = 0
-    while ($off -lt $body.Length) {
-      $n = $req.InputStream.Read($body, $off, $body.Length - $off)
-      if ($n -le 0) { break }
-      $off += $n
-    }
-    if ($off -lt $body.Length) { $short = New-Object byte[] $off; [Array]::Copy($body, $short, $off); $body = $short }
+    $body = ReadBody $req $length
     $headers = @{}
     foreach ($k in $req.Headers.AllKeys) { $headers[$k] = $req.Headers[$k] }
     try { $answer = Invoke-SyncRequest $store $req.HttpMethod $req.RawUrl $headers $body }
@@ -62,14 +68,53 @@ function ServeSync($ctx) {
   }
 }
 
+# A POST /__zip: the folder's books as one stored ZIP (library-sync.ps1), written on a background
+# thread so this loop keeps serving. From [LibraryZip]::Start on, the response belongs to that
+# thread (it closes it): $state.Handed tells Serve not to close it.
+function ServeZip($ctx, $state) {
+  $req = $ctx.Request; $res = $ctx.Response
+  $length = $req.ContentLength64   # -1 when not given: no body
+  if ($length -gt $SyncBodyLimit) {
+    $answer = New-SyncZipPage 413 $SyncZipTooLarge
+    $res.KeepAlive = $false        # the unread body would corrupt a kept-alive connection
+  } else {
+    $form = ConvertFrom-SyncForm (ReadBody $req $length)
+    if ($null -eq $form) { $answer = New-SyncZipPage 400 $SyncZipBad }
+    else {
+      $plan = Get-SyncZipPlan $root $form.Books   # first: it compiles [LibraryZip]
+      if ($plan.Status -ne 200) { $answer = New-SyncZipPage $plan.Status $plan.Message }
+      elseif (-not [LibraryZip]::TryReserve()) { $answer = New-SyncZipPage 503 $SyncZipBusy }
+      else {
+        try {
+          $res.StatusCode = 200
+          $res.SendChunked = $false
+          $res.ContentType = 'application/zip'
+          $res.ContentLength64 = $plan.Size   # exact: the writer sends exactly this many bytes, or the connection is cut
+          $res.AddHeader('Content-Disposition', (Get-SyncZipDisposition (Get-SyncZipFileName $form.Name)))
+          $res.AddHeader('Cache-Control', 'no-store')
+          $out = $res.OutputStream
+        } catch { [LibraryZip]::Release(); throw }   # not handed off: Serve answers 500 and closes
+        $state.Handed = $true
+        [LibraryZip]::Start($out, $plan.Entries, $res)   # always releases the slot and closes $res
+        return
+      }
+    }
+  }
+  $res.StatusCode = $answer.Status
+  $res.AddHeader('Cache-Control', 'no-store')
+  Send $res $answer.Body $answer.Type
+}
+
 function Serve($ctx) {
   $res = $ctx.Response
+  $state = @{ Handed = $false }
   try {
     $method = $ctx.Request.HttpMethod
     $raw = $ctx.Request.RawUrl
     $isSync = $raw.StartsWith('/__sync/', [StringComparison]::Ordinal)
     if (($method -ceq 'GET' -or $method -ceq 'POST') -and $isSync) { ServeSync $ctx; return }
     if ($method -ceq 'PUT' -and $raw.Split('?')[0] -ceq '/__sync/data') { ServeSync $ctx; return }
+    if ($method -ceq 'POST' -and $raw.Split('?')[0] -ceq '/__zip') { ServeZip $ctx $state; return }
     if ($method -cne 'GET' -and $method -cne 'HEAD') { $res.StatusCode = 405; return }
     if (Test-SyncPrivate $raw) { $res.StatusCode = 404; return }   # .sync\ is never served
     # RawUrl, not Url: Url is built from an already decoded path, so a '#' in a file name
@@ -91,9 +136,9 @@ function Serve($ctx) {
       $res.StatusCode = 404
     }
   } catch {
-    try { $res.StatusCode = 500 } catch {}
+    if (-not $state.Handed) { try { $res.StatusCode = 500 } catch {} }
   } finally {
-    try { $res.Close() } catch {}
+    if (-not $state.Handed) { try { $res.Close() } catch {} }   # a handed-off ZIP is closed by its writer
   }
 }
 

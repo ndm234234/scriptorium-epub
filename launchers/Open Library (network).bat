@@ -272,7 +272,7 @@ function Linger($rq) {
 
 $reasons = @{ 200 = 'OK'; 204 = 'No Content'; 400 = 'Bad Request'; 401 = 'Unauthorized'; 403 = 'Forbidden';
               404 = 'Not Found'; 405 = 'Method Not Allowed'; 409 = 'Conflict'; 413 = 'Payload Too Large';
-              429 = 'Too Many Requests'; 500 = 'Internal Server Error' }
+              429 = 'Too Many Requests'; 500 = 'Internal Server Error'; 503 = 'Service Unavailable' }
 
 # A /__sync/ request: body by Content-Length (413 over the limit: left unread, then Linger),
 # answer from the store
@@ -305,6 +305,49 @@ function ServeSync($rq, $method, $target) {
   return $status
 }
 
+# A POST /__zip (after the gate): the folder's books as one stored ZIP (library-sync.ps1), written
+# on a background thread so this loop keeps serving. From [LibraryZip]::Start on, the connection
+# belongs to that thread (it closes it): $rq.Handed tells Serve not to close it.
+function ServeZip($rq, $ip, $ua) {
+  $stream = $rq.Stream
+  Seen $ip $ua '__zip'
+  $length = BodyLength $rq.Headers
+  if ($length -lt 0) { $answer = New-SyncZipPage 400 $SyncZipBad; $rq.Linger = $true }
+  elseif ($length -gt $SyncBodyLimit) { $answer = New-SyncZipPage 413 $SyncZipTooLarge; $rq.Linger = $true }
+  else {
+    $form = ConvertFrom-SyncForm (ReadBody $rq $length)
+    if ($null -eq $form) { $answer = New-SyncZipPage 400 $SyncZipBad }
+    else {
+      $plan = Get-SyncZipPlan $root $form.Books   # first: it compiles [LibraryZip]
+      if ($plan.Status -ne 200) { $answer = New-SyncZipPage $plan.Status $plan.Message }
+      elseif (-not [LibraryZip]::TryReserve()) { $answer = New-SyncZipPage 503 $SyncZipBusy }
+      else {
+        try {
+          $disposition = Get-SyncZipDisposition (Get-SyncZipFileName $form.Name)   # ASCII only
+          # exact Content-Length: the writer sends exactly this many bytes, or the connection is cut
+          $h = "HTTP/1.1 200 OK`r`nContent-Type: application/zip`r`nContent-Length: $($plan.Size)`r`n" +
+               "Content-Disposition: $disposition`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n"
+          $bytes = [Text.Encoding]::ASCII.GetBytes($h)
+          $rq.Client.SendTimeout = 60000   # per write: a reader that stops for a minute is dropped
+          $stream.Write($bytes, 0, $bytes.Length)
+        } catch { [LibraryZip]::Release(); throw }   # not handed off: Serve closes the connection
+        $books = 0
+        foreach ($e in $plan.Entries) { if ($e.Book) { $books++ } }   # not Not found.txt
+        $rq.Handed = $true
+        [LibraryZip]::Start($stream, $plan.Entries, $rq.Client)   # always releases the slot and closes the client
+        Say "v $ip · $(DeviceKind $ua) — ZIP of $books books"
+        return
+      }
+    }
+  }
+  $status = [int]$answer.Status
+  $h = "HTTP/1.1 $status $($reasons[$status])`r`nContent-Type: $($answer.Type)`r`n" +
+       "Content-Length: $($answer.Body.Length)`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n"
+  $bytes = [Text.Encoding]::ASCII.GetBytes($h)
+  $stream.Write($bytes, 0, $bytes.Length)
+  $stream.Write($answer.Body, 0, $answer.Body.Length)
+}
+
 # One request per connection: read it, answer, close
 function Serve($client) {
   $rq = $null
@@ -312,7 +355,7 @@ function Serve($client) {
     $client.ReceiveTimeout = 5000
     $client.SendTimeout = 120000
     $stream = $client.GetStream()
-    $rq = @{ Client = $client; Stream = $stream; Rest = ([byte[]]@()); Headers = @{}; Linger = $false
+    $rq = @{ Client = $client; Stream = $stream; Rest = ([byte[]]@()); Headers = @{}; Linger = $false; Handed = $false
              Deadline = [DateTime]::UtcNow.AddSeconds($requestSeconds) }
     $head = ReadHead $rq
     if ($null -eq $head) { return }
@@ -340,6 +383,7 @@ function Serve($client) {
     if ($parts.Length -ge 2 -and $method -eq 'POST' -and $parts[1].Split('?')[0] -eq '/__bye') {   # the page is closing
       SkipBody $rq; Bye $ip $ua; Head $stream '204 No Content' 'text/plain' 0; return
     }
+    if ($parts.Length -ge 2 -and $method -ceq 'POST' -and $parts[1].Split('?')[0] -ceq '/__zip') { ServeZip $rq $ip $ua; return }
     if ($parts.Length -lt 2 -or @('GET', 'HEAD', 'POST', 'PUT') -cnotcontains $method) {
       SkipBody $rq; Plain $stream '405 Method Not Allowed' 'Method not allowed' $headOnly; return
     }
@@ -385,8 +429,10 @@ function Serve($client) {
     } finally { $file.Close() }
   } catch {
   } finally {
-    if ($null -ne $rq -and $rq.Linger) { Linger $rq }
-    try { $client.Close() } catch {}
+    if ($null -eq $rq -or -not $rq.Handed) {   # a handed-off ZIP is closed by its writer
+      if ($null -ne $rq -and $rq.Linger) { Linger $rq }
+      try { $client.Close() } catch {}
+    }
   }
 }
 

@@ -98,5 +98,22 @@ Afterwards delete `.sync/accounts/timing-*@example.com.json` and `.sync/data/tim
 Register and sign in once: the first sign-in compiles a small PBKDF2 helper (a second or two),
 after which it works as on newer machines.
 
+## 7. Folder ZIP (both launchers)
+
+Do this with each `.bat` in turn (`<port>` is the one its window shows). The test library needs a
+folder with a few books in the catalog, and one big one (a few hundred MB) for step 3.
+
+1. In the catalog open a folder, then ⋯ → `Download as ZIP`: the browser shows the download with a
+   percentage; the file (named after the folder) opens in Explorer and in 7-Zip, with the folder's
+   books inside. The network window shows one `v <ip> · <device> — ZIP of <n> books` line, `<n>`
+   counting the books only (not `Not found.txt`).
+2. On the library computer itself (WSL or Python for Windows):
+   `python3 tests/zip_contract.py http://127.0.0.1:<port> <library>` → every line `ok`, last line
+   `all ok`. For the network `.bat` add `--gated`: it also checks that a request with another host
+   name (as from another device) gets `401`.
+3. While the big folder downloads on the phone (network `.bat`, signed in), or in a second browser
+   window (computer-only `.bat`), the catalog opens on the computer at once.
+4. Afterwards the library folder has no new files (nothing is written by a ZIP download).
+
 Report the result (or the failing lines) to the owner; until then the Windows part of the sync
 is untested.
