@@ -23,8 +23,9 @@ PS1 = LAUNCHERS / "library-sync.ps1"
 sys.path.insert(0, str(LAUNCHERS))
 import library_sync as ls  # noqa: E402
 
-POWERSHELL = shutil.which("powershell")
-needs_ps = pytest.mark.skipif(POWERSHELL is None, reason="needs Windows PowerShell 5.1")
+POWERSHELL = shutil.which("powershell") if sys.platform == "win32" else None
+# the twin is for Windows PowerShell 5.1 on Windows (PowerShell 7 elsewhere takes "\" as a plain character)
+needs_ps = pytest.mark.skipif(POWERSHELL is None, reason="needs Windows with Windows PowerShell 5.1")
 
 TEXTS = {
     400: "This request can't be answered.",
