@@ -45,8 +45,7 @@ See [Open Library launchers](#open-library-launchers) for the details.
 - **`fix_cover.py`** — makes sure every book has a cover that readers and catalogs can find:
   marks the cover picture when the book doesn't, or draws one from the title and author,
   removes references to files the book doesn't contain, and repairs a first page that shows a
-  missing picture instead of the cover and pages that strict readers can't open, and puts
-  pictures Kindle shows wrong (clear backgrounds, grey palettes) into a plain form. Asks before changing each book.
+  missing picture instead of the cover and pages that strict readers can't open. Asks before changing each book.
 - **`pdf2epub.py`** — turns PDF books from `Pdf/` into EPUB files in `In/`, ready for
   `epub_rename.py`: real paragraphs instead of printed lines, headings and table of contents,
   lists, tables, pictures, the first page as the cover. Reads every page with a free offline
@@ -54,8 +53,7 @@ See [Open Library launchers](#open-library-launchers) for the details.
 
 No dependencies besides Python (`pdf2epub.py` also needs the free
 [Poppler](https://poppler.freedesktop.org/) tools). [Pillow](https://pypi.org/project/pillow/) is optional
-(used to shrink covers for the catalog, and by `fix_cover.py` to draw missing covers and to put
-pictures with a clear background on white).
+(used to shrink covers for the catalog, and by `fix_cover.py` to draw missing covers).
 
 ## Quick start
 
@@ -534,7 +532,7 @@ the site settings, or removing the app) removes the books too. The service worke
 ## fix_cover.py
 
 ```bash
-python3 fix_cover.py [PATH ...] [--dry-run] [--yes] [--no-generate] [--keep-transparent]   # default PATH: Out
+python3 fix_cover.py [PATH ...] [--dry-run] [--yes] [--no-generate]   # default PATH: Out
 ```
 
 Some books have a cover but don't say so: it's only shown on the first page, the cover
@@ -557,20 +555,7 @@ For each book the script:
 - 📝 pages are plain HTML although the book lists them as XHTML (common in books exported
   from online libraries: `<meta charset="UTF-8">` without `/>`), so strict readers can't open
   them — rewrites them as XHTML; the words are checked to stay exactly the same. A line break
-  after the text of the `mimetype` file is removed too;
-- ⬜ PNG pictures (drawings, diagrams, sometimes the cover) have a clear, transparent
-  background. Kindle drops the transparency and shows the colour stored underneath, often
-  black, so dark drawings turn into a black box or look like a negative; the built-in reader
-  shows them on its white page, so they look fine there. The script puts them on white, under
-  the same file name, so the pages and the manifest stay as they are (needs Pillow). A light
-  picture on a clear background (made for a dark page) would vanish on white: it is only
-  reported. Grey PNG pictures stored with a palette are saved as plain grey, the same picture:
-  Kindle takes the palette's numbers for grey levels, and books often list the greys from white
-  to black, so on Kindle these come out as a negative (and right in its dark mode, which inverts
-  pictures). This covers every PNG picture in the book, not only the cover; JPEG and colour
-  pictures without a clear background are not touched. `--keep-transparent` leaves all pictures
-  as they are. In the reader's dark theme pictures put on white show as white boxes instead of
-  clear ones.
+  after the text of the `mimetype` file is removed too.
 
 **The `.epub` files are changed in place**, so the script asks before each book:
 
@@ -585,8 +570,8 @@ For each book the script:
 books untouched. `--yes` fixes all books without asking (needed when the input is not a
 terminal), `--dry-run` only prints what would be done.
 
-Only the package file (OPF), the pages and pictures listed above are edited, so everything
-else in the book stays byte for byte; the fixed file is checked (opens, nothing lost, every listed file present,
+Only the package file (OPF) is edited, as text, so everything else in the book stays
+byte for byte; the fixed file is checked (opens, nothing lost, every listed file present,
 cover found) before it replaces the old one, and keeps the old file's date. Running it
 again changes nothing. Run `make_server.py` afterwards to see the covers in the catalog.
 
