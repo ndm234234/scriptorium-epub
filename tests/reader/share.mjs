@@ -12,6 +12,13 @@
 //      nothing (no toast, no copy)
 //   4. a computer: no share call, the clipboard holds "title — authors link", the toast says "Link copied"
 //   5. a computer where copying fails: the toast says "Couldn't copy the link"
+//   6. a link #book=<id> opens that book's page and leaves no mark in the address; Back closes the
+//      page; a reload does not open it again
+//   7. a link pasted into an already open catalog (hashchange) opens the book the same way
+//   8. with a folder remembered in the tab: the page opens, Back goes to the folder, one more Back
+//      does not open the book again
+//   9. an unknown id or garbage (#book=%E0): the toast "This book is no longer in the library.", no page, no errors
+//  10. the sign-in gate: the link shows the form, after signing in the book's page is open
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +126,10 @@ ok(await P.eval("__clip.length") === 0 && await toastNow(P) === null, "a share t
 await P.eval(`window.__shared = []; Object.defineProperty(navigator, "share", { configurable: true, value: d => (__shared.push(d), Promise.reject(new DOMException("", "AbortError"))) }); 0`);
 await press(P);
 ok(await P.eval("__shared.length") === 1 && await P.eval("__clip.length") === 0 && await toastNow(P) === null, "a cancelled share: nothing copied, no toast");
+await P.eval(`window.__shared = []; Object.defineProperty(navigator, "share", { configurable: true, value: d => (__shared.push(d), Promise.reject(new Error("x"))) }); 0`);
+await press(P);
+ok(await P.eval("__shared.length") === 1 && JSON.stringify(await P.eval("__clip")) === JSON.stringify([`${b.title} — ${b.authors} ${H.origin}/index.html#book=${encodeURIComponent(b.id)}`])
+  && await toastNow(P) === "Link copied", `a share that failed (not cancelled): copied, "Link copied" (${await toastNow(P)})`);
 P.close();
 
 // ======== 4. a computer: copy
@@ -139,6 +150,80 @@ await stubClipboard(D, true);
 await press(D);
 ok(await toastNow(D) === "Couldn't copy the link", `the toast says "Couldn't copy the link" (${await toastNow(D)})`);
 D.close();
+
+// ======== 6-9. shared links, on http (the opening does not depend on the protocol)
+const opened = d => d.eval("!document.getElementById('detail').hidden");
+const dtitle = d => d.eval("document.querySelector('#detail .dtitle').textContent");
+const bookAt = (d, i) => d.eval(`(b => ({ id: b.id, href: b.href, title: b.title }))(books[${i}])`);
+const noErrors = d => { const errs = []; d.on(m => { if (m.method === "Runtime.exceptionThrown") errs.push(1); }); return errs; };
+const L = await launch({ width: 1200, height: 800, touch: false });
+const errs = noErrors(L);
+await catalog(L, HTTP);
+const b3 = await bookAt(L, 2);
+const link = id => `${HTTP}#book=${encodeURIComponent(id)}`;
+
+// 6. a link on load
+await L.goto("about:blank"); await L.goto(link(b3.id));
+await L.waitFor("!document.getElementById('detail').hidden", 20000).catch(() => {});
+ok(await opened(L) && await dtitle(L) === b3.title, `6. the link opens the book's page (${await dtitle(L).catch(() => "-")})`);
+ok(await L.eval("location.hash") === "" && await L.eval("history.state && history.state.book") === b3.href, "6. no mark left in the address, the history step is the book's");
+await L.eval("history.back()"); await sleep(500);
+ok(!(await opened(L)) && await L.eval("document.querySelectorAll('#list .book').length") === 4, "6. Back: the page is closed, the list is shown");
+await L.eval("location.reload()"); await sleep(1500); await L.waitFor(LISTED, 20000);
+ok(!(await opened(L)), "6. a reload does not open the book again");
+
+// 7. a link pasted into an open catalog
+await L.eval(`location.hash = "#book=" + encodeURIComponent(${JSON.stringify(b3.id)}); 0`);
+await L.waitFor("!document.getElementById('detail').hidden", 5000).catch(() => {});
+ok(await opened(L) && await dtitle(L) === b3.title && await L.eval("location.hash") === "", "7. a hash set in an open catalog opens the book, the mark goes");
+
+// 8. a folder remembered in the tab
+await catalog(L, HTTP);
+const fid = await L.eval(`(() => { const r = Shelves.create(shelves(), "To read", Date.now(), nameColl.compare);
+  saveShelves(Shelves.setBook(r.map, r.id, books[0].id, true, Date.now())); return r.id; })()`);
+await sleep(300);
+await L.eval(`document.querySelector('#folders button.fchip[data-folder="${fid}"]').click(); 0`); await sleep(500);
+await L.goto("about:blank"); await L.goto(link(b3.id));
+await L.waitFor("!document.getElementById('detail').hidden", 20000).catch(() => {});
+ok(await opened(L) && await dtitle(L) === b3.title && await L.eval("location.hash") === "", "8. with a folder remembered: the page opens");
+await L.eval("history.back()"); await sleep(600);
+ok(!(await opened(L)) && await L.eval("folderId") === fid && await L.eval("history.state && history.state.folder") === fid, "8. Back: the list of that folder");
+await L.eval("history.back()"); await sleep(1000);
+ok(!(await opened(L)) && await L.eval("location.hash") === "" && await L.eval("folderId") === null, "8. one more Back: All books, the book is not opened again");
+
+// 9. a book that is gone, garbage
+for (const tail of ["nope", "%E0"]) {
+  await catalog(L, HTTP);
+  await L.eval(`location.hash = "#book=${tail}"; 0`); await sleep(500);
+  ok(await toastNow(L) === "This book is no longer in the library." && !(await opened(L)) && await L.eval("location.hash") === "", `9. #book=${tail}: the toast, no page`);
+}
+ok(errs.length === 0, "9. no errors on the page");
+L.close();
+
+// ======== 10. through the sign-in gate
+{
+  const gate = spawn("python3", [join(ROOT, "launchers/library_sync.py"), "--serve", LIB, "--port", "0", "--gate"], { stdio: ["ignore", "pipe", "ignore"] });
+  process.on("exit", () => { try { gate.kill("SIGKILL"); } catch {} });
+  let out = "";
+  const GP = await new Promise(res => { gate.stdout.on("data", x => { out += x; const m = /Library: http:\/\/127\.0\.0\.1:(\d+)\//.exec(out); if (m && /Code: *\S+/.test(out)) res(+m[1]); }); gate.on("exit", () => res(0)); });
+  const CODE = (/Code: *(\S+)/.exec(out) || [])[1];
+  ok(!!GP && !!CODE, "10. the gated library started");
+  if (GP && CODE) {
+    const ORIGIN = `http://library.test:${GP}`;
+    const G = await launch({ args: ["--host-resolver-rules=MAP library.test 127.0.0.1", `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
+    const login = `jane.doe+${Date.now().toString(36)}@example.com`, pw = "quiet-harbour-1";
+    await G.goto(`${ORIGIN}/index.html#book=${encodeURIComponent(b3.id)}`);
+    await G.waitFor("!!document.getElementById('signin')", 20000).catch(() => {});
+    ok(await G.eval("!!document.getElementById('signin')") && await G.eval("location.hash") !== "", "10. the link shows the sign-in form");
+    await G.eval("document.querySelector('#signin [data-tab=create]').click()"); await sleep(100);
+    await G.eval(`(v => { for (const [k, x] of Object.entries(v)) { const e = document.querySelector('#signin [name=' + k + ']');
+      e.value = x; e.dispatchEvent(new Event("input", { bubbles: true })); } return 0; })(${JSON.stringify({ login, password: pw, password2: pw, code: CODE })})`);
+    await G.eval("document.querySelector('#signin form').requestSubmit(); 0");
+    await G.waitFor("!!document.getElementById('detail') && !document.getElementById('detail').hidden", 20000).catch(() => {});
+    ok(await opened(G) && await dtitle(G) === b3.title, `10. after signing in the book's page is open (${await dtitle(G).catch(() => "-")})`);
+    G.close();
+  }
+}
 
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

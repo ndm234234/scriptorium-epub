@@ -1302,6 +1302,15 @@ function openFolder(id, push = true) {
   render();
   scrollTo(0, 0);
 }
+// A shared link (#book=<id>): the mark leaves the address at once (also from this history step, so
+// Back and a reload never open the book again); null when the address has no such mark
+function takeShared() {
+  if (!location.hash.startsWith("#book=")) return null;
+  const tail = location.hash.slice(6);
+  history.replaceState(history.state, "", location.pathname + location.search);
+  return tail;
+}
+const sharedAtStart = takeShared();
 // At start: the folder of this history step, else the one open last here (then Back leads to All books)
 {
   const st = history.state || {}, live = id => (map => (f => id === UNFILED ? f.some(g => g.id !== FAV || folderBooks(map, g).length) : f.some(g => g.id === id))(liveFolders(map)))(shelves());
@@ -1316,6 +1325,17 @@ function openFolder(id, push = true) {
     }
   }
 }
+
+// Opens the book a shared link names; a book that is gone gets a note
+function openShared(tail) {
+  if (tail === null) return;
+  let id = null;
+  try { id = decodeURIComponent(tail); } catch {}
+  const b = id === null ? null : books.find(x => x.id === id);
+  if (!b) toast("This book is no longer in the library.");
+  else if (!current || current.href !== b.href) showDetail(b);
+}
+addEventListener("hashchange", () => openShared(takeShared()));
 
 // The book page's Folders button: a list of the folders, ticked = the book is in it, a tick or an
 // untick saves at once; at the end ＋ New folder (a name field; the new folder holds the book). On a
@@ -2075,6 +2095,8 @@ if (Sync.available()) {   // secure pages only: a password never crosses the Wi-
 { const key = history.state && history.state.book, b = key && books.find(x => x.href === key);
   if (b) openDetail(b, false);
   if (history.state && history.state.pick) history.back(); }   // the folder sheet was open: its step goes
+
+openShared(sharedAtStart);   // last: the book page needs everything above
 </script>
 </body>
 </html>
