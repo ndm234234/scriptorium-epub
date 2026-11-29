@@ -18,6 +18,10 @@
 //      after both sync, Favorites holds only B's book on both
 //   9. the keyboard: Space and Enter on a star keep the focus on that star (no book page); unstarred inside
 //      Favorites the focus goes to the next card's star, else the previous one's, else the Favorites chip
+//  11. before any star the Folders sheet lists Favorites (unticked; ticking stars the card); with an older cached
+//      shelves.js (no FAV, no star) the page has no stars and the strip is as folders were, no errors
+//   9b. starred inside Unfiled the card leaves: the focus goes to the next card's star (across author groups),
+//      else the previous, else the Unfiled chip
 //  10. an empty open Favorites: its ⋯ menu takes the focus and Esc closes it; opened as file://, Favorites has no ⋯
 //   8. dark theme: the empty star's background is the cloud's (computed style equal)
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
@@ -135,7 +139,8 @@ ok(await d.eval("document.querySelector('#folders .fopen .flabel').textContent")
 await tapStar(d, 2);
 await shown(d, 0);
 ok(await cards(d) === 0 && await d.eval("!!document.querySelector('#list .empty')"), "unstarred inside Favorites: the list is empty with the empty-folder text");
-ok(await d.eval("document.querySelector('#list .empty').textContent.trim().length") > 0, "the empty text is not blank");
+ok(await d.eval("document.querySelector('#list .empty').textContent.trim()") === "Tap the star on a cover to add a book here."
+  && await d.eval("!!document.querySelector('#list .empty svg use[href=\"#i-star\"], #list .empty .ic-star')"), "the empty Favorites: its own text, with the star icon");
 ok(JSON.stringify(await chips(d)) === JSON.stringify(["Favorites 0", "Unfiled 6", "All"]) && await d.eval("!document.getElementById('folders').hidden"), `the chip stays while open (${(await chips(d)).join(" | ")})`);
 await tapAt(d, "document.querySelector('#folders button.fmore')", "the empty Favorites' ⋯");
 try { await d.waitFor("!document.getElementById('folderMenu').hidden", 2000); } catch {}
@@ -223,6 +228,64 @@ await d.eval("document.querySelector('#folders button.fadd').click()");
   ok(await cards(d) === 1 && await onStar(d, 3), "unstar the last card inside Favorites: the focus goes to the previous card's star");
   await space(d); await sleep(300);
   await tapChip(d, ""); await shown(d, 6);
+}
+
+// ======== 9b. starred inside Unfiled: the card leaves, the focus goes on (groups by author crossed)
+{
+  // books 4-6 get another author, so "Group by author" makes two groups: 1, 2 | 4, 5, 6 (3 is in a folder)
+  await d.eval(`books.forEach((b, i) => { if (i >= 3) b.authors = ["Zed Writer"]; }); 0`);
+  await tapChip(d, ""); await shown(d, 6);
+  await d.eval("document.getElementById('sort').value = 'title'; document.getElementById('sort').dispatchEvent(new Event('change')); document.getElementById('group').click(); 0");
+  await tapChip(d, "~unfiled"); await sleep(300);
+  const order = () => d.eval("[...document.querySelectorAll('#list .book')].map(a => +decodeURIComponent(a.dataset.key).slice(-7, -5))");
+  const o = await order(), gs = await d.eval("[...document.querySelectorAll('#list .grid')].map(g => g.children.length)");
+  ok(o.length === 5 && gs.length >= 2, `Unfiled, grouped: several groups (${gs}, ${o})`);
+  const last1 = o[gs[0] - 1], first2 = o[gs[0]];   // the group's last card, the next group's first
+  await focusStar(d, last1); await space(d); await sleep(300);
+  ok(await cards(d) === 4 && await onStar(d, first2), "starred in Unfiled: the card is gone, the focus goes to the next card's star across the author groups");
+  const o2 = await order(), tail = o2[o2.length - 1], before = o2[o2.length - 2];
+  await focusStar(d, tail); await space(d); await sleep(300);
+  ok(await onStar(d, before), "the last card of the last group: the focus goes to the previous card's star");
+  for (const n of await order()) { await focusStar(d, n); await space(d); await sleep(300); }
+  ok(await cards(d) === 0 && await d.eval(`document.activeElement === document.querySelector('#folders .fchip[data-folder="~unfiled"]')`), "the last unfiled card: the focus goes to the Unfiled chip");
+  await d.eval("document.getElementById('group').click(); 0");
+  await tapChip(d, "~fav"); await shown(d, 5);
+  for (const n of [1, 2, 4, 5, 6]) { await focusStar(d, n); await space(d); await sleep(200); }
+  await tapChip(d, ""); await shown(d, 6);
+}
+
+// ======== 11. the Folders sheet before any star; an older cached shelves.js
+{
+  const E = await launch({ width: 390, height: 844, touch: true });
+  await catalog(E);
+  ok(await E.eval("localStorage.getItem('epubLibrary:shelves')") === null, "fresh phone: nothing stored");
+  await openBook(E, 1);
+  await tapFolders(E);
+  const r = await rows(E);
+  ok(r.length === 1 && r[0][0] === "Favorites" && r[0][1] === false, `no star yet: the Folders sheet lists Favorites, unticked (${JSON.stringify(r)})`);
+  await tapAt(E, "[...document.querySelectorAll('#folderPick label')][0]", "the Favorites row");
+  await sleep(300);
+  const r2 = await rows(E);
+  ok(r2.length === 1 && r2[0][0] === "Favorites" && r2[0][1] === true, `ticked: still one Favorites row, ticked (${JSON.stringify(r2)})`);
+  await back(E); await back(E);
+  ok(await pressed(E, 1) === "true", "ticking it in the sheet starred the card");
+  E.close();
+
+  // the new catalog, the old shelves.js: no FAV, no star (the service worker serves it cache-first)
+  const O = await launch({ width: 390, height: 844, touch: true });
+  await O.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__errs = []; addEventListener("error", e => __errs.push(String(e.message)));
+    Object.defineProperty(globalThis, "LibraryShelves", { configurable: true, get() {}, set(v) { delete v.FAV; delete v.FAV_NAME; delete v.star;
+      Object.defineProperty(globalThis, "LibraryShelves", { value: v, writable: true, configurable: true }); } });` });
+  await O.goto("about:blank"); await O.goto(CAT);
+  await O.eval(`localStorage.setItem("epubLibrary:shelves", JSON.stringify({ f1: { name: "To read", named: 1, created: 1, books: {} } }))`);
+  await O.goto("about:blank"); await O.goto(CAT); await O.waitFor(LISTED, 20000);
+  ok(await O.eval("!!LibraryShelves && !LibraryShelves.star && !LibraryShelves.FAV"), "old shelves.js in place: no star, no FAV");
+  ok(await cards(O) === 6 && await O.eval("document.querySelectorAll('#list .fav').length") === 0, "old shelves.js: 6 covers, no star buttons");
+  ok(JSON.stringify(await chips(O)) === JSON.stringify(["To read 0", "Unfiled 6", "All"]), `old shelves.js: the strip as folders were (${(await chips(O)).join(" | ")})`);
+  await openBook(O, 1); await tapFolders(O);
+  ok(JSON.stringify((await rows(O)).map(x => x[0])) === JSON.stringify(["To read"]), "old shelves.js: the sheet lists only the user's folders");
+  ok((await O.eval("__errs")).length === 0, `old shelves.js: no errors (${await O.eval("__errs")})`);
+  O.close();
 }
 
 // ======== 8. dark theme

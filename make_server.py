@@ -1100,12 +1100,14 @@ function starButton(b) {
       e.preventDefault(); e.stopPropagation();
       // the list is drawn anew: the keyboard's place goes to the same star; in the open Favorites an unstarred
       // card is gone, so to the next card's star, else the previous one's, else the Favorites chip
-      const own = e.currentTarget, had = document.activeElement === own, card = own.closest(".book"), gone = on && drawn.open === FAV;
-      const near = gone && had ? [card.nextElementSibling, card.previousElementSibling].find(x => x && x.matches(".book")) : null;
+      const own = e.currentTarget, had = document.activeElement === own, card = own.closest(".book"), gone = on ? drawn.open === FAV : drawn.open === UNFILED;
+      // (starred in Unfiled, the card leaves too); the next card in the list, groups by author crossed
+      const all = [...document.querySelectorAll("#list .book")], at = all.indexOf(card);
+      const near = gone && had ? all[at + 1] || all[at - 1] : null;
       saveShelves(Shelves.star(shelves(), b.id, !on, Date.now()));
       if (!had) return;
       const q = key => document.querySelector(`.book[data-key="${CSS.escape(key)}"] .fav`);
-      const to = gone ? (near && q(near.dataset.key)) || $("folders").querySelector('.fchip[data-folder="' + FAV + '"]') : q(b.href);
+      const to = gone ? (near && q(near.dataset.key)) || $("folders").querySelector('.fchip[data-folder="' + drawn.open + '"]') : q(b.href);
       if (to) to.focus({ preventScroll: true });
     } }, icon("star"));
 }
@@ -1116,7 +1118,7 @@ function card(b) {
   const shelf = el("div", { class: "shelf" }, cover);
   if (offline) shelf.append(el("button", { class: "where", type: "button",
     on: e => { e.preventDefault(); e.stopPropagation(); offline.toggleBook(b); } }, icon("cloud"), icon("device")));
-  if (Shelves) shelf.append(starButton(b));
+  if (FAV) shelf.append(starButton(b));
   const title = el("a", { class: "title", href: readerUrl(b), title: b.title }, b.title);
   title.addEventListener("click", bookClick(b));
   const actions = el("div", { class: "actions" },
@@ -1161,8 +1163,8 @@ function renderList() {
     : (shown.length === books.length ? `${books.length} book${books.length === 1 ? "" : "s"}` : `${shown.length} of ${books.length} books`);
   const list = $("list"); list.replaceChildren();
   if (open && !inside.length) {
-    list.append(el("div", { class: "empty" }, icon("shelf"), open.id === UNFILED ? "Every book is in a folder."
-      : "No books here yet. Open a book and choose Folders to add it."));
+    list.append(el("div", { class: "empty" }, icon(open.id === FAV ? "star" : "shelf"), open.id === UNFILED ? "Every book is in a folder."
+      : open.id === FAV ? "Tap the star on a cover to add a book here." : "No books here yet. Open a book and choose Folders to add it."));
     return;
   }
   if (!shown.length) { list.append(el("div", { class: "empty" }, icon("search"), "Nothing found")); return; }
@@ -1195,7 +1197,10 @@ function renderList() {
 // like a folder, under the id UNFILED (never a folder's: those are <base36>-<6 base36>); a view of
 // this catalog only, nothing of it is stored in the folders or synced; no ⋯.
 const Shelves = window.LibraryShelves;
-const FAV = Shelves ? Shelves.FAV : "~fav";   // the Favorites folder (its shown name comes from Shelves.list)
+// the Favorites folder (its shown name comes from Shelves.list); null with an older cached shelves.js
+// (the service worker serves it cache-first, the page network-first) that has no star: then no stars,
+// and the strip, menu and card lines are those of plain folders. Must match LibraryShelves.FAV.
+const FAV = Shelves && Shelves.star ? "~fav" : null;
 const SHELVES = "epubLibrary:shelves", FOLDER = PREFS + ":folder", UNFILED = "~unfiled";
 const bookIds = new Set(books.map(b => b.id));
 let folderId = null;
@@ -1322,7 +1327,13 @@ function folderButton(b) {
 }
 function pickRows() {
   const map = shelves();
-  $("folderRows").replaceChildren(...liveFolders(map).map(f => {
+  const live = liveFolders(map);
+  // Favorites is a row before a first star made it
+  const favRow = FAV && !live.some(f => f.id === FAV) ? [el("label", {}, (box => {
+    box.addEventListener("change", () => saveShelves(Shelves.star(shelves(), pickBook.id, box.checked, Date.now())));
+    return box;
+  })(el("input", { type: "checkbox", "data-folder": FAV })), el("span", {}, "Favorites"))] : [];
+  $("folderRows").replaceChildren(...favRow, ...live.map(f => {
     const box = el("input", { type: "checkbox", "data-folder": f.id });
     box.checked = Shelves.has(map, f.id, pickBook.id);
     box.addEventListener("change", () => saveShelves(Shelves.setBook(shelves(), f.id, pickBook.id, box.checked, Date.now())));

@@ -318,8 +318,8 @@ await openBook(d, book(1));
 await tapFolders(d);
 ok(await d.eval(PICK), "Folders: the list is open");
 ok(await d.eval("(e => e.getAttribute('role') === 'dialog' && e.getAttribute('aria-label') === 'Folders')(document.getElementById('folderPick'))"), "the list is a dialog named Folders");
-ok((await rows(d)).length === 0 && await d.eval("(e => !!e && !e.hidden && e.textContent.trim() === '＋ New folder')(document.getElementById('folderNew'))"),
-   "no folders: the list shows only ＋ New folder");
+ok(JSON.stringify(await rows(d)) === JSON.stringify([["Favorites", false]]) && await d.eval("(e => !!e && !e.hidden && e.textContent.trim() === '＋ New folder')(document.getElementById('folderNew'))"),
+   "no folders: the list shows Favorites (before a first star) and ＋ New folder");
 {
   const r = await d.eval("(r => [r.left, r.right, r.bottom].map(Math.round))(document.getElementById('folderPick').getBoundingClientRect())");
   ok(r[0] === 0 && r[1] === 390 && r[2] === 844, `phone: a sheet along the bottom of the screen (${r})`);
@@ -328,7 +328,7 @@ ok((await rows(d)).length === 0 && await d.eval("(e => !!e && !e.hidden && e.tex
 }
 await d.shot("folders-pick-empty.png");
 await typeNew(d, "  To read ");
-ok(JSON.stringify(await rows(d)) === JSON.stringify([["To read", true]]), `a new folder "To read", ticked (${JSON.stringify(await rows(d))})`);
+ok(JSON.stringify(await rows(d)) === JSON.stringify([["Favorites", false], ["To read", true]]), `a new folder "To read", ticked (${JSON.stringify(await rows(d))})`);
 {
   const m = await stored(d), f = byName(m, "To read");
   ok(liveIds(m).length === 1 && f && m[f].books[id(1)], "stored: one folder, holding book 1");
@@ -346,15 +346,15 @@ ok(JSON.stringify(await chips(d)) === JSON.stringify(["To read 1", "Unfiled 5", 
 // ======== 6. tick, untick, tick; a second folder
 await openBook(d, book(2));
 await tapFolders(d);
-ok(JSON.stringify(await rows(d)) === JSON.stringify([["To read", false]]), `book 2: To read, not ticked (${JSON.stringify(await rows(d))})`);
+ok(JSON.stringify(await rows(d)) === JSON.stringify([["Favorites", false], ["To read", false]]), `book 2: To read, not ticked (${JSON.stringify(await rows(d))})`);
 await tapRow(d, "To read");
 ok((await chips(d)).includes("To read 2"), `ticked: To read 2 (${(await chips(d)).join(" | ")})`);
 await tapRow(d, "To read");
 ok((await chips(d)).includes("To read 1"), `unticked: To read 1 (${(await chips(d)).join(" | ")})`);
 await tapRow(d, "To read");
-ok((await chips(d)).includes("To read 2") && JSON.stringify(await rows(d)) === JSON.stringify([["To read", true]]), `ticked again: To read 2 (${(await chips(d)).join(" | ")})`);
+ok((await chips(d)).includes("To read 2") && JSON.stringify(await rows(d)) === JSON.stringify([["Favorites", false], ["To read", true]]), `ticked again: To read 2 (${(await chips(d)).join(" | ")})`);
 await typeNew(d, "Holiday", true);   // by the Create button
-ok(JSON.stringify(await rows(d)) === JSON.stringify([["Holiday", true], ["To read", true]]), `a second folder, by name, both ticked (${JSON.stringify(await rows(d))})`);
+ok(JSON.stringify(await rows(d)) === JSON.stringify([["Favorites", false], ["Holiday", true], ["To read", true]]), `a second folder, by name, both ticked (${JSON.stringify(await rows(d))})`);
 ok(JSON.stringify(await chips(d)) === JSON.stringify(["Holiday 1", "To read 2", "Unfiled 4", "All"]), `book 2 in both (${(await chips(d)).join(" | ")})`);
 await d.eval("document.getElementById('folderPick').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
 await sleep(400);
@@ -491,7 +491,7 @@ await typeNew(d, "to read");
 ok(await err(d) === "You already have a folder with that name.", `"to read": a short message (${await err(d)})`);
 ok(await d.eval("(e => e.getBoundingClientRect().top >= document.getElementById('folderNewName').getBoundingClientRect().bottom - 1)(document.getElementById('folderErr'))"),
    "the message is under the field");
-ok(liveIds(await stored(d)).length === 1 && (await rows(d)).length === 1, "nothing created");
+ok(liveIds(await stored(d)).length === 1 && (await rows(d)).length === 2, "nothing created");
 await d.eval(`(() => { const e = document.getElementById('folderNewName'); e.value = "   ";
   e.dispatchEvent(new Event('input')); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
 ok(await err(d) === "Give the folder a name.", `empty: a short message (${await err(d)})`);

@@ -136,7 +136,8 @@
 
   // A deleted folder stays deleted. Otherwise the later name, the earlier creation, and per book
   // the later entry (at a tie the one taken out) win.
-  // Favorites (~fav) cannot be deleted: tombstones are dropped.
+  // Favorites (~fav) cannot be deleted: tombstones are dropped. '~fav' and 'Favorites' here must match
+  // LibraryShelves.FAV and FAV_NAME in shelves.js.
   function mergeFolder(items, id) {
     if (id === '~fav') {
       items = items.filter(function (f) { return !isGone(f); });
