@@ -31,6 +31,8 @@ Throttle state (wrong codes, wrong passwords) lives in memory only.
 Sign-in gate (the network launchers; `gate`): a request not from this computer gets nothing but the
 sign-in page (signin.html, status 401) unless it carries a device token, as the `libsess` cookie
 (set by login, register and /__sync/session, cleared by logout) or as the Bearer header.
+Folder ZIP (`/__zip`): the plan and writer below build a stored (no compression, no ZIP64) archive of
+chosen books; the PowerShell twin writes the same bytes.
 Dev server: python3 launchers/library_sync.py --serve ROOT --port N [--gate]  (127.0.0.1, no browser;
 N=0: a free port, printed in the "Library:" line; --gate: the network launchers' sign-in gate).
 """
@@ -43,11 +45,14 @@ import json
 import os
 import re
 import secrets
+import stat
+import struct
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 ITERATIONS = 200000
 BODY_LIMIT = 8 * 1024 * 1024
@@ -554,6 +559,168 @@ def respond(handler, store):
     handler.end_headers()
     if out:
         handler.wfile.write(out)
+
+
+
+# --- Folder ZIP ---------------------------------------------------------------------------------
+
+ZIP_PIECE = 65536
+ZIP_SLOTS = threading.BoundedSemaphore(3)   # at most 3 ZIPs at once; the caller answers 503 on a refusal
+ZIP_MAX = 0xFFFFFFFF
+ZIP_MAX_ENTRIES = 65535
+ZIP_NOT_FOUND = "Not found.txt"
+
+
+class ZipRefused(Exception):
+    """The request can't be answered: status 400, 404 or 413, with the page text."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class ZipBroken(Exception):
+    """A book changed while it was being sent; the connection must be closed."""
+
+
+def _dos_time(mtime_ns):
+    """(time, date) in DOS form, local time; 1980-01-01 .. 2107 limits as in the shared archive layout."""
+    try:
+        t = time.localtime(mtime_ns // 10**9)
+    except (OverflowError, OSError, ValueError):
+        return 0, 0x0021
+    if t.tm_year < 1980:
+        return 0, 0x0021
+    if t.tm_year > 2107:
+        return 0xBF7D, 0xFF9F
+    return t.tm_hour << 11 | t.tm_min << 5 | t.tm_sec // 2, (t.tm_year - 1980) << 9 | t.tm_mon << 5 | t.tm_mday
+
+
+def _zip_segments(path):
+    """The segments of a book path as sent, or None if the path is not acceptable."""
+    if not path or "\x00" in path or "\\" in path or ":" in path or path.startswith("/"):
+        return None
+    segments = path.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        return None
+    if is_private("/" + path) or not path.lower().endswith(".epub"):
+        return None
+    return segments
+
+
+def zip_plan(root, files):
+    """Check the requested book paths and describe the archive: entries, missing paths, total size."""
+    entries, missing, seen, used = [], [], set(), set()
+    for path in files:
+        segments = _zip_segments(path)
+        if segments is None:
+            raise ZipRefused(400, "This request can't be answered.")
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            full = os.path.join(root, *segments)
+            st = os.stat(full)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError
+        except (OSError, ValueError):
+            missing.append(path)
+            continue
+        name = segments[-1]
+        n = 1
+        while name.lower() in used:
+            n += 1
+            name = "%s (%d).epub" % (segments[-1][:-5], n)
+        used.add(name.lower())
+        t, d = _dos_time(st.st_mtime_ns)
+        entries.append({"path": full, "name": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                        "time": t, "date": d})
+    if not entries:
+        raise ZipRefused(404, "None of the books of this folder were found on the library computer. "
+                              "Rebuild the catalog.")
+    total = 22
+    for e in entries:
+        n = len(e["name"].encode("utf-8"))
+        total += 30 + n + e["size"] + 16 + 46 + n
+    count = len(entries)
+    if missing:
+        count += 1
+        total += 2 * len(ZIP_NOT_FOUND) + 76 + len(_not_found_bytes(missing))
+    if total > ZIP_MAX or count > ZIP_MAX_ENTRIES:
+        raise ZipRefused(413, "This folder is too large for one ZIP (4 GB at most). "
+                              "Split it into smaller folders.")
+    return {"entries": entries, "missing": missing, "size": total}
+
+
+def _not_found_bytes(missing):
+    return "".join(p + "\r\n" for p in missing).encode("utf-8")
+
+
+def _local_header(name, flags, t, d, crc, size):
+    return struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, flags, 0, t, d, crc, size, size, len(name), 0) + name
+
+
+def _central_header(name, flags, t, d, crc, size, offset):
+    return struct.pack("<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, flags, 0, t, d, crc, size, size,
+                       len(name), 0, 0, 0, 0, 0, offset) + name
+
+
+def write_zip(plan, out):
+    """Write the archive of `plan` to `out` (anything with .write(bytes)); ZipBroken if a book changed."""
+    central, offset = [], 0
+
+    def put(data):
+        nonlocal offset
+        out.write(data)
+        offset += len(data)
+
+    for e in plan["entries"]:
+        name = e["name"].encode("utf-8")
+        start = offset
+        put(_local_header(name, 0x0808, e["time"], e["date"], 0, e["size"]))
+        crc, left = 0, e["size"]
+        try:
+            with open(e["path"], "rb") as f:
+                while left:
+                    piece = f.read(min(ZIP_PIECE, left))
+                    if not piece:
+                        raise ZipBroken(e["name"])
+                    crc = zlib.crc32(piece, crc)
+                    put(piece)
+                    left -= len(piece)
+                if f.read(1):
+                    raise ZipBroken(e["name"])
+            st = os.stat(e["path"])
+        except OSError as err:
+            raise ZipBroken(e["name"]) from err
+        if st.st_size != e["size"] or st.st_mtime_ns != e["mtime_ns"]:
+            raise ZipBroken(e["name"])
+        put(struct.pack("<4sIII", b"PK\x07\x08", crc, e["size"], e["size"]))
+        central.append(_central_header(name, 0x0808, e["time"], e["date"], crc, e["size"], start))
+    if plan["missing"]:
+        name, body = ZIP_NOT_FOUND.encode("ascii"), _not_found_bytes(plan["missing"])
+        crc = zlib.crc32(body)
+        central.append(_central_header(name, 0x0800, 0, 0x0021, crc, len(body), offset))
+        put(_local_header(name, 0x0800, 0, 0x0021, crc, len(body)))
+        put(body)
+    cd_offset = offset
+    for c in central:
+        put(c)
+    put(struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(central), len(central), offset - cd_offset,
+                    cd_offset, 0))
+
+
+def zip_file_name(folder):
+    """The archive's file name for a folder name: unsafe characters become `_`, at most 100 characters."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", folder).strip(" .")[:100].strip(" .")
+    return (name or "Folder") + ".zip"
+
+
+def zip_disposition(file_name):
+    """The Content-Disposition value: an ASCII fallback name plus the UTF-8 name (RFC 5987)."""
+    ascii_name = "".join("_" if ord(c) > 0x7E or c == '"' else c for c in file_name)
+    return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, quote(file_name, safe=""))
 
 
 def _answer_cookie(path, status, out, headers):

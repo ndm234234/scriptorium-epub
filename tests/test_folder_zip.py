@@ -1,0 +1,162 @@
+"""The folder ZIP plan and writer (library_sync.zip_plan / write_zip): layout, names, refusals, changed books."""
+
+import io
+import os
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "launchers"))
+import library_sync as ls  # noqa: E402
+
+
+def book(root, rel, data=b"x"):
+    p = Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    return str(p)
+
+
+def build(root, files):
+    plan = ls.zip_plan(str(root), files)
+    buf = io.BytesIO()
+    ls.write_zip(plan, buf)
+    return plan, buf.getvalue()
+
+
+def test_archive_opens_and_holds_the_books(tmp_path):
+    names = {"Jane Doe - A Quiet Harbour.epub": b"one" * 100000,
+             "Émile Novak - Ünder the Lindens.epub": b"two\x00\xff",
+             "Empty.epub": b""}
+    for n, data in names.items():
+        book(tmp_path, n, data)
+    plan, out = build(tmp_path, list(names))
+    z = zipfile.ZipFile(io.BytesIO(out))
+    assert z.testzip() is None
+    assert len(out) == plan["size"]
+    for info, (n, data) in zip(z.infolist(), names.items()):
+        assert info.filename == n
+        assert z.read(info) == data
+        assert info.flag_bits == 0x808
+        assert info.compress_type == 0
+
+
+def test_layout_is_exact(tmp_path):
+    book(tmp_path, "a.epub", b"hello")
+    plan, out = build(tmp_path, ["a.epub"])
+    assert out[:4] == b"PK\x03\x04"
+    assert out[14:18] == b"\0\0\0\0"
+    assert out[41:45] == b"PK\x07\x08"
+    assert int.from_bytes(out[45:49], "little") == zlib.crc32(b"hello")
+    assert plan["size"] == (30 + 6 + 5 + 16) + (46 + 6) + 22 == len(out)
+
+
+def test_same_names_get_numbers(tmp_path):
+    files = ["a/Same Name.epub", "b/same name.epub", "c/Same Name.epub"]
+    for f in files:
+        book(tmp_path, f)
+    plan, _ = build(tmp_path, files)
+    assert [e["name"] for e in plan["entries"]] == ["Same Name.epub", "same name (2).epub", "Same Name (3).epub"]
+
+
+def test_missing_books_are_listed(tmp_path):
+    book(tmp_path, "a.epub", b"hi")
+    plan, out = build(tmp_path, ["a.epub", "x/Gone.epub"])
+    z = zipfile.ZipFile(io.BytesIO(out))
+    last = z.infolist()[-1]
+    assert last.filename == "Not found.txt"
+    assert z.read(last) == b"x/Gone.epub\r\n"
+    assert last.flag_bits == 0x800
+    assert z.testzip() is None
+    assert len(out) == plan["size"]
+    with pytest.raises(ls.ZipRefused) as e:
+        ls.zip_plan(str(tmp_path), ["x/Gone.epub"])
+    assert e.value.status == 404
+    assert e.value.message == ("None of the books of this folder were found on the library computer. "
+                               "Rebuild the catalog.")
+
+
+@pytest.mark.parametrize("path", ["../x.epub", "/etc/x.epub", "a\\b.epub", "C:x.epub", "a//b.epub",
+                                  "./a.epub", ".sync/x.epub", "notes.txt", "", "a\x00.epub"])
+def test_bad_paths_are_refused(tmp_path, path):
+    with pytest.raises(ls.ZipRefused) as e:
+        ls.zip_plan(str(tmp_path), [path])
+    assert e.value.status == 400
+    assert e.value.message == "This request can't be answered."
+
+
+def test_duplicate_path_once(tmp_path):
+    book(tmp_path, "a.epub")
+    plan, _ = build(tmp_path, ["a.epub", "a.epub"])
+    assert len(plan["entries"]) == 1
+
+
+def test_too_large(tmp_path, monkeypatch):
+    book(tmp_path, "a.epub", b"x" * 100)
+    monkeypatch.setattr(ls, "ZIP_MAX", 100)
+    with pytest.raises(ls.ZipRefused) as e:
+        ls.zip_plan(str(tmp_path), ["a.epub"])
+    assert e.value.status == 413
+    assert e.value.message == ("This folder is too large for one ZIP (4 GB at most). "
+                               "Split it into smaller folders.")
+    monkeypatch.setattr(ls, "ZIP_MAX", 0xFFFFFFFF)
+    monkeypatch.setattr(ls, "ZIP_MAX_ENTRIES", 1)
+    book(tmp_path, "b.epub")
+    with pytest.raises(ls.ZipRefused) as e:
+        ls.zip_plan(str(tmp_path), ["a.epub", "b.epub"])
+    assert e.value.status == 413
+
+
+def test_old_and_far_times(tmp_path):
+    p = book(tmp_path, "a.epub")
+    os.utime(p, (0, 0))
+    plan, _ = build(tmp_path, ["a.epub"])
+    assert (plan["entries"][0]["date"], plan["entries"][0]["time"]) == (0x0021, 0)
+
+
+class Cutting:
+    """An output that, on the first write, damages the book the way the test asks."""
+
+    def __init__(self, action):
+        self.action, self.done = action, False
+
+    def write(self, data):
+        if not self.done:
+            self.done = True
+            self.action()
+
+
+def test_changed_file_breaks(tmp_path):
+    p = book(tmp_path, "a.epub", b"hello world")
+    plan = ls.zip_plan(str(tmp_path), ["a.epub"])
+    with pytest.raises(ls.ZipBroken):
+        ls.write_zip(plan, Cutting(lambda: Path(p).write_bytes(b"hello")))
+    p = book(tmp_path, "b.epub", b"hello world")
+    plan = ls.zip_plan(str(tmp_path), ["b.epub"])
+    st = os.stat(p)
+
+    def rewrite():
+        Path(p).write_bytes(b"HELLO WORLD")
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+
+    with pytest.raises(ls.ZipBroken):
+        ls.write_zip(plan, Cutting(rewrite))
+    # growing is caught too
+    p = book(tmp_path, "c.epub", b"abc")
+    plan = ls.zip_plan(str(tmp_path), ["c.epub"])
+    with pytest.raises(ls.ZipBroken):
+        ls.write_zip(plan, Cutting(lambda: Path(p).write_bytes(b"abcdef")))
+
+
+def test_file_names():
+    assert ls.zip_file_name("Holiday") == "Holiday.zip"
+    assert ls.zip_file_name("a/b:c") == "a_b_c.zip"
+    assert ls.zip_file_name("...") == "Folder.zip"
+    assert ls.zip_file_name(" ? ") == "_.zip"
+    assert ls.zip_file_name("x" * 150) == "x" * 100 + ".zip"
+    d = ls.zip_disposition("Ünder.zip")
+    assert d == "attachment; filename=\"_nder.zip\"; filename*=UTF-8''%C3%9Cnder.zip"
+    d.encode("ascii")
