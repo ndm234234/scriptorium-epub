@@ -451,7 +451,7 @@ PAGE = r"""<!DOCTYPE html>
          color: var(--muted); cursor: pointer; text-decoration: none; }
   .act .ic { width: 16px; height: 16px; }
   .act:hover { background: var(--surface-2); color: var(--text); }
-  .act.save { margin-left: auto; }
+  .act.share { margin-left: auto; }   /* Share and Save stand together on the right */
   /* Read: always visible under the cover, so a tap on the phone goes straight into the book */
   .act.go { padding: 0 12px 0 10px; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
   .act.go:hover { color: #fff; background: var(--accent); }
@@ -683,6 +683,7 @@ PAGE = r"""<!DOCTYPE html>
   <symbol id="i-read" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.4L12 17.5l-5.8 3.1 1.1-6.4L2.6 9.6l6.5-.9Z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
   <symbol id="i-device" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
   <symbol id="i-offline" viewBox="0 0 24 24"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.7M16.8 11.2a10 10 0 0 1 2.2 1.7M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M2 2l20 20"/></symbol>
@@ -1123,6 +1124,9 @@ function card(b) {
   title.addEventListener("click", bookClick(b));
   const actions = el("div", { class: "actions" },
     el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), "Read"),
+    // a link is only useful to someone else on the library's public (https) address
+    location.protocol === "https:" ? el("button", { class: "act share", type: "button", "aria-label": "Share", title: "Share",
+      on: e => { e.preventDefault(); shareBook(b); } }, icon("share")) : null,
     saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download")));
   return el("article", { class: "book" + (offline ? offline.marks(b) : ""), "data-key": b.href }, shelf,
     el("div", { class: "info" }, title, authorLinks(b),
@@ -1833,6 +1837,18 @@ async function copyText(text) {
 }
 function copyTitle(title) {
   copyText(title).then(done => toast(done ? "Title copied" : "Couldn't copy the title"));
+}
+
+// The link to one book: the catalog's own address with the book's id after #.
+const shareUrl = b => location.origin + location.pathname + "#book=" + encodeURIComponent(b.id);
+// Phones and tablets open the system share sheet; on a computer the link is copied.
+async function shareBook(b) {
+  const text = b.title + " — " + authorLine(b), url = shareUrl(b);
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ title: b.title, text, url }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  toast(await copyText(text + " " + url) ? "Link copied" : "Couldn't copy the link");
 }
 
 let toastTimer = 0;
