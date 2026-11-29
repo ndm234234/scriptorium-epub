@@ -63,7 +63,7 @@ first, and is filled from the **star on each book's cover** in the catalog grid.
   folder.
 - **Its ⋯.** The open Favorites chip gets ⋯ with **Download as ZIP** only (no Rename, no Delete);
   its title "Download".
-- **The star.** A round button in the cover's top right corner (the offline cloud stays bottom
+- **The star.** *(Changed later the same day by the owner: the star moved under the cover, into the card's buttons row, Read | star | Share | Save, the size of Save; on phones up to 374 px wide Read shows its icon alone so the row fits.)* Originally: a round button in the cover's top right corner (the offline cloud stays bottom
   right), like the cloud in size and finger target.
   `aria-pressed` and a label "Add to Favorites" / "Remove from Favorites". It works everywhere
   the grid shows (All, a folder, Unfiled, grouped by author, search results), also on `file://`

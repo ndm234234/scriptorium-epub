@@ -4,8 +4,8 @@
 // The check builds a library of its own (6 books copied from Out/ under made-up names, a catalog
 // made by make_server.py, served by its own library_sync.py on a free port), so [base] is not
 // needed and not used; it is accepted so the check can be called like the others.
-//   1. no stars, no folders: no chip, the strip hidden; every cover has an empty star (label "Add to
-//      Favorites", a finger target of 40 px or more) in the top right, the cloud still bottom right
+//   1. no stars, no folders: no chip, the strip hidden; every card has an empty star (label "Add to
+//      Favorites", finger-sized) under the cover right after Read, the cloud still bottom right on the cover
 //   2. a tap on a star: pressed, "Remove from Favorites"; the strip shows Favorites first (1), Unfiled,
 //      All; the page did not navigate and no book page opened
 //   3. Favorites open: only the starred book; unstar it: the empty text, the chip stays while open;
@@ -23,7 +23,7 @@
 //   9b. starred inside Unfiled the card leaves: the focus goes to the next card's star (across author groups),
 //      else the previous, else the Unfiled chip
 //  10. an empty open Favorites: its ⋯ menu takes the focus and Esc closes it; opened as file://, Favorites has no ⋯
-//   8. dark theme: the empty star's background is the cloud's (computed style equal)
+//   8. dark theme: a starred book's star is filled with the dark gold, an empty one is an outline
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,17 +105,17 @@ ok(await d.eval("!document.querySelector('#folders .ffav')"), "no Favorites chip
 ok(await cards(d) === 6, "6 books");
 const C = await appCatalog();
 const geo = await C.eval(`(() => [...document.querySelectorAll('#list .book')].map(a => {
-  const s = a.querySelector('.shelf').getBoundingClientRect(), f = a.querySelector('.fav'), w = a.querySelector('.where');
+  const s = a.querySelector('.shelf').getBoundingClientRect(), f = a.querySelector('.actions .fav'), w = a.querySelector('.where');
   if (!f) return null;
-  const r = f.getBoundingClientRect(), af = getComputedStyle(f, '::after'), wr = w && w.getBoundingClientRect();
+  const r = f.getBoundingClientRect(), wr = w && w.getBoundingClientRect(), row = [...f.parentNode.children];
   return { pressed: f.getAttribute('aria-pressed'), label: f.getAttribute('aria-label'), title: f.title,
-    area: [parseFloat(af.width), parseFloat(af.height)],
-    top: r.top - s.top, right: s.right - r.right, cloudBottom: wr ? s.bottom - wr.bottom : null, cloudRight: wr ? s.right - wr.right : null };
+    size: [r.width, r.height], save: (q => q && [q.width, q.height])(a.querySelector('.act.save') && a.querySelector('.act.save').getBoundingClientRect()), below: r.top >= s.bottom, afterRead: row.indexOf(f) === 1 && row[0].classList.contains('go'),
+    onCover: !!a.querySelector('.shelf .fav'), cloudBottom: wr ? s.bottom - wr.bottom : null, cloudRight: wr ? s.right - wr.right : null };
 }))()`);
-ok(geo.every(g => g), "every cover has a star button");
+ok(geo.every(g => g), "every card has a star button in its buttons row");
 ok(geo.every(g => g.pressed === "false" && g.label === "Add to Favorites" && g.title === "Add to Favorites"), "each star: not pressed, label and title 'Add to Favorites'");
-ok(geo.every(g => g.area[0] >= 40 && g.area[1] >= 40), `each star's hit area is 40 px or more (${geo[0].area})`);
-ok(geo.every(g => g.top >= 0 && g.top < 14 && g.right >= 0 && g.right < 14), `the star is in the top right corner (${geo[0].top}, ${geo[0].right})`);
+ok(geo.every(g => g.size[1] >= 30 && g.save && Math.abs(g.size[0] - g.save[0]) < 2 && g.size[1] === g.save[1]), `each star is a button the size of Save (${geo[0].size} vs ${geo[0].save})`);
+ok(geo.every(g => g.below && g.afterRead && !g.onCover), "the star is under the cover, right after Read, none on the cover");
 ok(geo.every(g => g.cloudBottom !== null && g.cloudBottom < 14 && g.cloudRight < 14), `the cloud stays bottom right (${geo[0].cloudBottom}, ${geo[0].cloudRight})`);
 
 // ======== 2. a star
@@ -139,7 +139,7 @@ ok(await d.eval("document.querySelector('#folders .fopen .flabel').textContent")
 await tapStar(d, 2);
 await shown(d, 0);
 ok(await cards(d) === 0 && await d.eval("!!document.querySelector('#list .empty')"), "unstarred inside Favorites: the list is empty with the empty-folder text");
-ok(await d.eval("document.querySelector('#list .empty').textContent.trim()") === "Tap the star on a cover to add a book here."
+ok(await d.eval("document.querySelector('#list .empty').textContent.trim()") === "Tap the star under a cover to add a book here."
   && await d.eval("!!document.querySelector('#list .empty svg use[href=\"#i-star\"], #list .empty .ic-star')"), "the empty Favorites: its own text, with the star icon");
 ok(JSON.stringify(await chips(d)) === JSON.stringify(["Favorites 0", "Unfiled 6", "All"]) && await d.eval("!document.getElementById('folders').hidden"), `the chip stays while open (${(await chips(d)).join(" | ")})`);
 await tapAt(d, "document.querySelector('#folders button.fmore')", "the empty Favorites' ⋯");
@@ -290,13 +290,16 @@ await d.eval("document.querySelector('#folders button.fadd').click()");
 
 // ======== 8. dark theme
 await C.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
-await C.goto("about:blank"); await C.goto(CAT); await C.waitFor("!!document.querySelector('#list .where')", 20000);
-const dark = await C.eval(`(() => { const a = document.querySelector('#list .book'), f = a.querySelector('.fav:not([aria-pressed=true])') || a.querySelector('.fav'), w = a.querySelector('.where');
-  a.classList.remove('here', 'busy');   // the cloud as it is for a book not on the device
-  const g = e => { const c = getComputedStyle(e); return [c.backgroundColor, c.backdropFilter, c.boxShadow].join('|'); };
-  return { dark: document.documentElement.dataset.theme, f: g(f), w: g(w), fav: getComputedStyle(document.documentElement).getPropertyValue('--fav').trim() }; })()`);
-ok(dark.dark === "dark" && dark.f === dark.w, `dark ${dark.dark}: the star's background is the cloud's (${dark.f})`);
-ok(dark.fav === "#ffc83d", `dark: its own gold (${dark.fav})`);
+await C.goto("about:blank"); await C.goto(CAT); await C.waitFor("!!document.querySelector('#list .fav')", 20000);
+const dark = await C.eval(`(() => { const e = document.querySelector('#list .fav'), was = e.getAttribute('aria-pressed');
+  const ic = () => getComputedStyle(e.querySelector('.ic'));
+  e.setAttribute('aria-pressed', 'false'); const empty = [ic().fill, getComputedStyle(e).color];
+  e.setAttribute('aria-pressed', 'true'); const fill = ic().fill; e.setAttribute('aria-pressed', was);   // the look of each state, nothing saved
+  return { dark: document.documentElement.dataset.theme, fill, empty,
+    fav: getComputedStyle(document.documentElement).getPropertyValue('--fav').trim() }; })()`);
+ok(dark.dark === "dark" && dark.fav === "#ffc83d", `dark: its own gold (${dark.fav})`);
+ok(dark.fill === "rgb(255, 200, 61)", `dark: a starred book's star is filled gold (${dark.fill})`);
+ok(dark.empty && dark.empty[0] === "none", `dark: an empty star is an outline (${dark.empty})`);
 C.close();
 
 // ======== 7. two phones, one account

@@ -451,13 +451,18 @@ PAGE = r"""<!DOCTYPE html>
          color: var(--muted); cursor: pointer; text-decoration: none; }
   .act .ic { width: 16px; height: 16px; }
   .act:hover { background: var(--surface-2); color: var(--text); }
-  .act.share { margin-left: auto; }   /* Share and Save stand together on the right */
+  .act.go + .act { margin-left: auto; }   /* the star, Share and Save stand together on the right */
   /* Read: always visible under the cover, so a tap on the phone goes straight into the book */
   .act.go { padding: 0 12px 0 10px; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
   .act.go:hover { color: #fff; background: var(--accent); }
   @media (max-width: 640px) {
     .act { height: 34px; }
-    .act.go { flex: 1; justify-content: center; }
+    .act.go { flex: 1; justify-content: center; padding: 0 10px 0 8px; }
+    .actions { gap: 2px; }
+    .act:not(.go) { padding: 0 5px; }   /* Read and three icons fit a phone's half-width card */
+  }
+  @media (max-width: 374px) {   /* the narrowest phones: Read is its book icon alone */
+    .act.go .lbl { display: none; }
   }
   .err { color: var(--danger); font-size: 12px; }
 
@@ -550,15 +555,14 @@ PAGE = r"""<!DOCTYPE html>
   #offBtn.busy { color: var(--accent); border-color: var(--accent); }
   #offBtn.busy .count { color: #fff; background: var(--accent); }
   /* On the cover: is the book on this device (check) or only in the library (cloud) */
-  .where, .fav { position: absolute; z-index: 2; right: 7px; bottom: 7px; width: 28px; height: 28px; border-radius: 50%;
+  .where { position: absolute; z-index: 2; right: 7px; bottom: 7px; width: 28px; height: 28px; border-radius: 50%;
            display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; color: #fff;
            background: rgba(20,20,24,.55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
            box-shadow: 0 0 0 1.5px rgba(255,255,255,.75), 0 2px 6px rgba(0,0,0,.35); }
-  .fav { right: 7px; top: 7px; bottom: auto; }
-  .fav::after { content: ""; position: absolute; inset: -10px; }
-  .fav:hover { transform: scale(1.1); }
-  .fav .ic { width: 17px; height: 17px; stroke-width: 2.1; }
-  .fav[aria-pressed=true] .ic { fill: var(--fav); stroke: var(--fav); }
+  /* the star in the card's buttons: the book in or out of Favorites */
+  .act.fav .ic { width: 17px; height: 17px; }
+  .act.fav[aria-pressed=true] { color: var(--fav); }
+  .act.fav[aria-pressed=true] .ic { fill: var(--fav); stroke: var(--fav); }
   .ffav .ic { color: var(--fav); fill: var(--fav); stroke: var(--fav); }
   .ffav[aria-pressed=true] { background: var(--fav-soft); }
   .where .ic { width: 17px; height: 17px; stroke-width: 2.1; }
@@ -1094,10 +1098,10 @@ function bookClick(b) {
   };
 }
 
-// the star on the cover: the book in or out of Favorites (the folder ~fav), by the same per-book entries as a tick
+// the star under the cover, in the card's buttons: the book in or out of Favorites (the folder ~fav), by the same per-book entries as a tick
 function starButton(b) {
   const on = Shelves.has(drawn.map, FAV, b.id), label = on ? "Remove from Favorites" : "Add to Favorites";
-  return el("button", { class: "fav", type: "button", "aria-pressed": String(on), "aria-label": label, title: label,
+  return el("button", { class: "act fav", type: "button", "aria-pressed": String(on), "aria-label": label, title: label,
     on: e => {
       e.preventDefault(); e.stopPropagation();
       // the list is drawn anew: the keyboard's place goes to the same star; in the open Favorites an unstarred
@@ -1120,11 +1124,11 @@ function card(b) {
   const shelf = el("div", { class: "shelf" }, cover);
   if (offline) shelf.append(el("button", { class: "where", type: "button",
     on: e => { e.preventDefault(); e.stopPropagation(); offline.toggleBook(b); } }, icon("cloud"), icon("device")));
-  if (FAV) shelf.append(starButton(b));
   const title = el("a", { class: "title", href: readerUrl(b), title: b.title }, b.title);
   title.addEventListener("click", bookClick(b));
   const actions = el("div", { class: "actions" },
-    el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), "Read"),
+    el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")),
+    FAV ? starButton(b) : null,
     // a link is only useful to someone else on the library's public (https) address
     location.protocol === "https:" ? el("button", { class: "act share", type: "button", "aria-label": "Share", title: "Share",
       on: e => { e.preventDefault(); shareBook(b); } }, icon("share")) : null,
@@ -1169,7 +1173,7 @@ function renderList() {
   const list = $("list"); list.replaceChildren();
   if (open && !inside.length) {
     list.append(el("div", { class: "empty" }, icon(open.id === FAV ? "star" : "shelf"), open.id === UNFILED ? "Every book is in a folder."
-      : open.id === FAV ? "Tap the star on a cover to add a book here." : "No books here yet. Open a book and choose Folders to add it."));
+      : open.id === FAV ? "Tap the star under a cover to add a book here." : "No books here yet. Open a book and choose Folders to add it."));
     return;
   }
   if (!shown.length) { list.append(el("div", { class: "empty" }, icon("search"), "Nothing found")); return; }
