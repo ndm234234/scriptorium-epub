@@ -24,7 +24,10 @@ For each book:
      stored underneath, often black, so dark drawings vanish or look like a negative. They are
      put on white, under the same name, so pages and the manifest stay as they are (needs
      Pillow). Light pictures made for a dark page are only reported: on white they would vanish.
-     --keep-transparent leaves all pictures as they are.
+     Grey PNG pictures stored with a palette are saved as plain grey, the same picture:
+     Kindle takes the palette's numbers for grey levels, and books often list the greys
+     from white to black, so these come out as a negative. Only PNG pictures are touched,
+     in the whole book, not only the cover. --keep-transparent leaves all pictures as they are.
 
 Before changing a book the script shows what it found and asks: yes / all (yes to this
 and every next book, no more questions) / no / cancel.
@@ -567,23 +570,46 @@ def flatten_png(raw: bytes) -> bytes | None:
     dark = flat.convert("L").point(lambda v: 255 if v < LIGHT else 0)
     if seen.getbbox() and not dark.getbbox():
         raise ValueError("light picture on a clear background (made for a dark page)")
-    # The smallest file that keeps every pixel exactly: grey drawings are often stored as
-    # colour, and two-colour drawings as a palette (1 bit a pixel)
-    ways = [flat]
-    r, g, b = flat.split()
+    return plain_png(flat)
+
+
+def plain_png(rgb) -> bytes:
+    """The smallest PNG that keeps every pixel of an RGB picture exactly, without a palette:
+    grey (one bit for black and white) when it is grey, else colour. Grey drawings are often
+    stored as colour."""
+    ways = [rgb]
+    r, g, b = rgb.split()
     if r.tobytes() == g.tobytes() == b.tobytes():
-        ways.append(flat.convert("L"))
-    colours = flat.getcolors(256)
-    if colours is not None:
-        pal = flat.quantize(len(colours))
-        if pal.convert("RGB").tobytes() == flat.tobytes():
-            ways.append(pal)
+        ways.append(r)
+        if {v for _, v in r.getcolors(256)} <= {0, 255}:
+            ways.append(r.convert("1", dither=Image.Dither.NONE))
     files = []
     for way in ways:
         buf = io.BytesIO()
         way.save(buf, "PNG", optimize=True)
         files.append(buf.getvalue())
     return min(files, key=len)
+
+
+def grey_palette_png(raw: bytes) -> bytes | None:
+    """A grey PNG stored with a palette → the same picture as a plain grey PNG. None for others.
+
+    Kindle seems to take such a palette's numbers for grey levels, and many books list the
+    greys from white to black: the picture then comes out as a negative (in Kindle's dark
+    mode, which inverts pictures too, it looks right again)."""
+    img = Image.open(io.BytesIO(raw))
+    img.load()
+    if img.mode != "P" or "transparency" in img.info:
+        return None
+    pal = img.getpalette() or []
+    used = [i for _, i in img.getcolors(256)]
+    if any(len(pal) < 3 * i + 3 or not pal[3 * i] == pal[3 * i + 1] == pal[3 * i + 2] for i in used):
+        return None   # colour: Kindle shows those right
+    rgb = img.convert("RGB")
+    out = plain_png(rgb)
+    if Image.open(io.BytesIO(out)).convert("RGB").tobytes() != rgb.tobytes():
+        raise RuntimeError("a grey picture would change when saved without a palette")
+    return out
 
 
 MIMETYPE = b"application/epub+zip"
@@ -602,6 +628,7 @@ class Plan:
         self.xhtml_pages = 0       # HTML pages listed as XHTML, rewritten as XHTML
         self.mimetype_fixed = False   # "mimetype" had extra bytes (a line break)
         self.pictures = 0          # PNGs with clear parts, put on white
+        self.palettes = 0          # grey PNGs with a palette, saved as plain grey
         self.steps: list[str] = []   # human-readable list of changes
         self.notes: list[str] = []   # problems that are only reported
         self.replace: dict[str, bytes] = {}
@@ -618,7 +645,7 @@ class Plan:
         return {"generated": "🎨", "marked": "🔧"}.get(self.cover, "🧹" if self.cleaned else
                                                      "🖼 " if self.page_fixed else
                                                      "📝" if self.xhtml_pages or self.mimetype_fixed else
-                                                     "⬜" if self.pictures else
+                                                     "⬜" if self.pictures or self.palettes else
                                                      "⏭ " if self.cover == "skipped" else "✅")
 
 
@@ -680,17 +707,24 @@ def plan_fix(zf: zipfile.ZipFile, generate: bool, flatten: bool = True) -> Plan:
                 continue
             try:
                 flat = flatten_png(data)
+                if flat is not None:
+                    plan.replace[name] = flat
+                    plan.pictures += 1
+                    continue
+                grey = grey_palette_png(data)
+                if grey is not None:
+                    plan.replace[name] = grey
+                    plan.palettes += 1
             except ValueError:
                 light.append(name)
-                continue
             except Exception:   # a picture Pillow can't read: readers likely can't either, leave it
                 continue
-            if flat is not None:
-                plan.replace[name] = flat
-                plan.pictures += 1
         if plan.pictures:
             plan.steps.append(f"{plan.pictures} picture(s) have a clear background (Kindle shows it black,"
                               " dark drawings vanish or look like a negative) → put them on white")
+        if plan.palettes:
+            plan.steps.append(f"{plan.palettes} grey picture(s) are stored with a palette (Kindle shows them"
+                              " as a negative) → save them as plain grey, same picture")
         if light:
             plan.notes.append(f"{len(light)} light picture(s) on a clear background (made for a dark page)"
                               " would vanish on white: left as is")
@@ -970,7 +1004,7 @@ def main() -> int:
             count["page"] += 1
         if plan.xhtml_pages or plan.mimetype_fixed:
             count["xhtml"] += 1
-        if plan.pictures:
+        if plan.pictures or plan.palettes:
             count["pictures"] += 1
 
     verb = "would be " if args.dry_run else ""
@@ -981,7 +1015,7 @@ def main() -> int:
     if count["page"]:
         parts.append(f"🖼  broken cover page {verb}fixed {count['page']}")
     if count["pictures"]:
-        parts.append(f"⬜ pictures {verb}put on white {count['pictures']}")
+        parts.append(f"⬜ pictures {verb}made right for Kindle {count['pictures']}")
     if count["skipped"]:
         parts.append(f"⏭  only reported {count['skipped']}")
     if count["declined"]:

@@ -246,20 +246,53 @@ class TransparentPictureTest(unittest.TestCase):
         out = Image.open(io.BytesIO(self.plan().replace["OEBPS/fig.png"]))
         self.assertEqual(out.mode, "L")
 
-    def test_few_colours_are_saved_with_a_palette_exactly(self):
+    def test_no_palette_comes_out_kindle_may_read_it_as_grey_levels(self):
         img = Image.new("RGBA", (40, 30), (0, 0, 0, 0))
         for x in range(5, 35):
             img.putpixel((x, 10), (200, 30, 30, 255))
             img.putpixel((x, 12), (30, 30, 200, 255))
-        src = img.quantize(8)
-        self.put(png(src))
+        self.put(png(img.quantize(8)))
         out = Image.open(io.BytesIO(self.plan().replace["OEBPS/fig.png"]))
-        self.assertEqual(out.mode, "P")
-        self.assertNotIn("transparency", out.info)
+        self.assertNotEqual(out.mode, "P")
         rgb = out.convert("RGB")
         self.assertEqual(rgb.getpixel((0, 0)), (255, 255, 255))
         self.assertEqual(rgb.getpixel((10, 10)), (200, 30, 30))
-        self.assertEqual(rgb.getpixel((10, 12)), (30, 30, 200))
+
+    def test_black_and_white_is_saved_one_bit_grey(self):
+        img = Image.new("RGBA", (40, 30), (0, 0, 0, 0))
+        for x in range(5, 35):
+            img.putpixel((x, 10), (0, 0, 0, 255))
+        self.put(png(img))
+        out = Image.open(io.BytesIO(self.plan().replace["OEBPS/fig.png"]))
+        self.assertEqual(out.mode, "1")
+
+    def grey_palette(self, reverse=True):
+        """Dark drawing on white, stored with a grey palette, white first (as many books have it)."""
+        levels = [255 - 16 * i for i in range(16)] + [0] if reverse else [16 * i for i in range(16)] + [255]
+        img = Image.new("P", (40, 30), levels.index(255))
+        img.putpalette([v for l in levels for v in (l, l, l)])
+        for x in range(5, 35):
+            img.putpixel((x, 10), levels.index(0))
+            img.putpixel((x, 12), levels.index(levels[8]))
+        return img
+
+    def test_grey_palette_is_saved_as_plain_grey(self):
+        src = self.grey_palette()
+        self.put(png(src))
+        plan = self.plan()
+        self.assertEqual(plan.palettes, 1)
+        out = Image.open(io.BytesIO(plan.replace["OEBPS/fig.png"]))
+        self.assertIn(out.mode, ("L", "1"))
+        self.assertEqual(out.convert("RGB").tobytes(), src.convert("RGB").tobytes())   # same picture
+        fix_cover.rewrite_epub(self.path, plan)
+        self.assertFalse(self.plan().changes)
+
+    def test_colour_palette_is_left_alone(self):
+        img = Image.new("RGB", (40, 30), "white")
+        for x in range(5, 35):
+            img.putpixel((x, 10), (200, 30, 30))
+        self.put(png(img.quantize(4)))
+        self.assertFalse(self.plan().changes)
 
     def test_alpha_without_clear_pixels_is_left_alone(self):
         self.put(png(Image.new("RGBA", (10, 10), (0, 0, 128, 255))))
