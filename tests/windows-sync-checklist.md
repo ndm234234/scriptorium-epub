@@ -114,6 +114,14 @@ folder with a few books in the catalog, and one big one (a few hundred MB) for s
 3. While the big folder downloads on the phone (network `.bat`, signed in), or in a second browser
    window (computer-only `.bat`), the catalog opens on the computer at once.
 4. Afterwards the library folder has no new files (nothing is written by a ZIP download).
+5. Network `.bat`, on the phone: start the big folder's download, then pause it in the phone's
+   browser (or let the phone sleep) for more than a minute. Then another folder's ZIP still gets
+   `200` within a minute or two (a stalled download gives up its place; three of them must not
+   leave every ZIP at `503`).
+6. iPhone: download a folder from Safari, and again from the library added to the home screen;
+   both save a ZIP that opens in Files.
+
+Step 5 applies to `Open Library (network).sh` too (macOS or Linux): run it there the same way.
 
 Report the result (or the failing lines) to the owner; until then the Windows part of the sync
 is untested.

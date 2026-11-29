@@ -245,6 +245,35 @@ def test_device_name_is_missing(tmp_path):
     assert z.read("Not found.txt") == b"sub/con.epub\r\nsub/nul.epub\r\n"
 
 
+@needs_ps
+def test_linked_book(tmp_path):
+    # a book linked into the library goes in whole, as in Python (.NET Framework's FileInfo gives a
+    # link's own size; the twin measures what it reads)
+    root = tmp_path / "lib"
+    root.mkdir()
+    target = tmp_path / "elsewhere" / "Jane Doe - A Quiet Harbour.epub"
+    target.parent.mkdir()
+    data = os.urandom(300 * 1024)
+    target.write_bytes(data)
+    try:
+        os.symlink(target, root / "Linked.epub")
+    except (OSError, NotImplementedError) as e:
+        pytest.skip("no file symlink without admin here: %s" % e)
+    book(root, "plain.epub", b"abc")
+    files = ["Linked.epub", "plain.epub"]
+    plan, want = python_zip(root, files)
+    out = tmp_path / "ps.zip"
+    got = run_ps(tmp_path, PLAN_AND_WRITE, {"root": str(root), "files": files, "out": str(out)})
+    assert got["status"] == 200
+    assert got["size"] == plan["size"] == len(want)
+    assert got["names"] == ["Linked.epub", "plain.epub"]
+    z = zipfile.ZipFile(io.BytesIO(out.read_bytes()))
+    assert z.testzip() is None
+    assert z.read("Linked.epub") == data and z.read("plain.epub") == b"abc"
+    # the bytes may differ from Python's only in the linked book's DOS time: Windows gives the
+    # link's own time there (ruled acceptable)
+
+
 TEST_STREAMS = r"""
 using System;
 using System.IO;

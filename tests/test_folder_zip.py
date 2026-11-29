@@ -79,13 +79,30 @@ def test_missing_books_are_listed(tmp_path):
                                "Rebuild the catalog.")
 
 
-@pytest.mark.parametrize("path", ["../x.epub", "/etc/x.epub", "a\\b.epub", "C:x.epub", "a//b.epub",
+@pytest.mark.parametrize("path", ["../x.epub", "/etc/x.epub", "a\\b.epub", "a//b.epub",
                                   "./a.epub", ".sync/x.epub", "notes.txt", "", "a\x00.epub"])
 def test_bad_paths_are_refused(tmp_path, path):
     with pytest.raises(ls.ZipRefused) as e:
         ls.zip_plan(str(tmp_path), [path])
     assert e.value.status == 400
     assert e.value.message == "This request can't be answered."
+
+
+def test_colon_in_a_name(tmp_path):
+    # Windows names can't hold ":" ("C:x.epub" is a drive path there); elsewhere it is an ordinary name
+    names = ["Jane Doe - A Quiet Harbour: Book One.epub", "C:x.epub"]
+    if os.name == "nt":
+        for n in names:
+            with pytest.raises(ls.ZipRefused) as e:
+                ls.zip_plan(str(tmp_path), [n])
+            assert e.value.status == 400
+        return
+    for n in names:
+        book(tmp_path, "sub/" + n, n.encode())
+    plan, out = build(tmp_path, ["sub/" + n for n in names])
+    z = zipfile.ZipFile(io.BytesIO(out))
+    assert z.namelist() == names
+    assert all(z.read(n) == n.encode() for n in names)
 
 
 def test_duplicate_path_once(tmp_path):
@@ -187,3 +204,97 @@ def test_dev_server_answers_zip(tmp_path):
         proc.kill()
         proc.wait()
         proc.stdout.close()
+
+
+def test_dev_server_zip_is_post_only(tmp_path):
+    import http.client
+    import re
+    import subprocess
+    book(tmp_path, "a.epub")
+    proc = subprocess.Popen([sys.executable, str(Path(ls.__file__)), "--serve", str(tmp_path), "--port", "0"],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(re.search(r"127\.0\.0\.1:(\d+)/", proc.stdout.readline()).group(1))
+        for method in ("PUT", "DELETE"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, "/__zip", body="name=Holiday&book=a.epub",
+                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+            r = c.getresponse()
+            r.read()
+            assert r.status == 405, method
+            c.close()
+        # the sync routes still take PUT (here: refused for want of a session, not 405)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("PUT", "/__sync/data", body="{}", headers={"Content-Type": "application/json"})
+        r = c.getresponse()
+        r.read()
+        assert r.status == 401
+        c.close()
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+def test_stalled_reader_frees_its_slot(tmp_path, monkeypatch):
+    """A reader that stays connected but stops reading is cut off after ZIP_SEND_TIMEOUT."""
+    import http.client
+    import http.server
+    import socket
+    import threading
+    import time
+    monkeypatch.setattr(ls, "ZIP_SEND_TIMEOUT", 1)
+    book(tmp_path, "big.epub", os.urandom(32 * 1024 * 1024))
+    book(tmp_path, "small.epub", b"abc")
+    root = str(tmp_path)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            ls.handle_zip(self, root)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def post(books):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            c.request("POST", "/__zip", body="&".join("book=" + b for b in books),
+                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+            r = c.getresponse()
+            r.read()
+            return r.status
+        finally:
+            c.close()
+
+    stalled = []
+    try:
+        body = b"book=big.epub"
+        for _ in range(3):
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            s.settimeout(10)
+            s.connect(("127.0.0.1", port))
+            s.sendall(b"POST /__zip HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+                      b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            assert s.recv(1) == b"H"   # the answer started: the slot is taken; then it stops reading
+            stalled.append(s)
+        assert post(["small.epub"]) == 503
+        deadline, status = time.time() + 8, None
+        while time.time() < deadline:
+            status = post(["small.epub"])
+            if status == 200:
+                break
+            time.sleep(0.2)
+        assert status == 200
+    finally:
+        for s in stalled:
+            s.close()
+        server.shutdown()
+        server.server_close()

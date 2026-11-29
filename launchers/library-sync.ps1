@@ -1152,6 +1152,19 @@ public static class LibraryZip
         offset += count;
     }
 
+    // The size of a book as it reads. A link (a reparse point) reports its own size (0) on .NET
+    // Framework while reading goes through to its target, so a link is measured through an open
+    // stream. Get-SyncZipPlan and the recheck after sending both use this, with LastWriteTimeUtc.
+    public static long BookSize(FileInfo info)
+    {
+        if ((info.Attributes & FileAttributes.ReparsePoint) == 0) return info.Length;
+        using (FileStream f = new FileStream(info.FullName, FileMode.Open, FileAccess.Read,
+                                             FileShare.ReadWrite | FileShare.Delete))
+        {
+            return f.Length;
+        }
+    }
+
     private static IOException Changed(LibraryZipEntry e, Exception inner)
     {
         return new IOException("A book changed while it was being sent: " + e.Name, inner);
@@ -1180,7 +1193,7 @@ public static class LibraryZip
                 if (f.Read(buf, 0, 1) > 0) throw Changed(e, null);
             }
             FileInfo now = new FileInfo(e.Path);
-            if (!now.Exists || now.Length != e.Size || now.LastWriteTimeUtc.Ticks != e.MtimeTicks) throw Changed(e, null);
+            if (!now.Exists || BookSize(now) != e.Size || now.LastWriteTimeUtc.Ticks != e.MtimeTicks) throw Changed(e, null);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -1343,7 +1356,7 @@ function Get-SyncZipPlan([string]$root, [string[]]$files) {
       $full = [IO.Path]::Combine($root, $path.Replace('/', '\'))
       if ([IO.File]::Exists($full) -and -not (Test-SyncPrivateFile $root $full)) {
         $info = [IO.FileInfo]::new($full)
-        $size = $info.Length
+        $size = [LibraryZip]::BookSize($info)   # a linked book: its target's size (the time stays the link's)
         $utc = $info.LastWriteTimeUtc
         $local = $utc.ToLocalTime()
         $fi = $info

@@ -570,6 +570,7 @@ ZIP_SLOTS = threading.BoundedSemaphore(3)   # at most 3 ZIPs at once; the caller
 ZIP_MAX = 0xFFFFFFFF
 ZIP_MAX_ENTRIES = 65535
 ZIP_NOT_FOUND = "Not found.txt"
+ZIP_SEND_TIMEOUT = 60   # seconds one write may wait for a reader that stopped reading; then it is cut off
 
 
 class ZipRefused(Exception):
@@ -600,7 +601,9 @@ def _dos_time(mtime_ns):
 
 def _zip_segments(path):
     """The segments of a book path as sent, or None if the path is not acceptable."""
-    if not path or "\x00" in path or "\\" in path or ":" in path or path.startswith("/"):
+    if not path or "\x00" in path or "\\" in path or path.startswith("/"):
+        return None
+    if os.name == "nt" and ":" in path:   # a drive or a stream there; elsewhere ":" is an ordinary character
         return None
     segments = path.split("/")
     if any(seg in ("", ".", "..") for seg in segments):
@@ -764,6 +767,8 @@ def handle_zip(handler, root):
         except ZipRefused as e:
             return _zip_page(handler, e.status, e.message)
         try:
+            # a paused or sleeping reader would block a write forever, holding the slot
+            handler.connection.settimeout(ZIP_SEND_TIMEOUT)
             handler.send_response(200)
             handler.send_header("Content-Type", "application/zip")
             handler.send_header("Content-Length", str(plan["size"]))
@@ -912,7 +917,11 @@ def serve(root, port, gated=False):
             elif not self._sync():
                 self.send_error(405)
 
-        do_PUT = do_DELETE = do_POST
+        def do_PUT(self):   # /__zip is POST only, as in the launchers
+            if not self._sync():
+                self.send_error(405)
+
+        do_DELETE = do_PUT
 
         def log_message(self, *args):
             pass
