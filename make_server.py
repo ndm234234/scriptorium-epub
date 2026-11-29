@@ -293,7 +293,7 @@ PAGE = r"""<!DOCTYPE html>
   :root {
     --bg: #f7f7f5; --surface: #ffffff; --surface-2: #efeeeb; --text: #18181b; --muted: #6b6b74;
     --line: rgba(0,0,0,.09); --accent: #3563e9; --accent-soft: rgba(53,99,233,.1); --ring: rgba(53,99,233,.35);
-    --header: rgba(247,247,245,.78); --danger: #d93636;
+    --header: rgba(247,247,245,.78); --danger: #d93636; --fav: #f2a900; --fav-soft: rgba(242,169,0,.16);
     --shadow-cover: 0 1px 2px rgba(0,0,0,.08), 0 8px 18px -8px rgba(0,0,0,.28);
     --shadow-hover: 0 2px 4px rgba(0,0,0,.08), 0 18px 34px -12px rgba(0,0,0,.4);
     color-scheme: light;
@@ -307,7 +307,7 @@ PAGE = r"""<!DOCTYPE html>
   :root[data-theme=dark] {
     --bg: #111113; --surface: #1b1b1e; --surface-2: #26262a; --text: #f2f2f4; --muted: #a0a0a8;
     --line: rgba(255,255,255,.09); --accent: #7ea2ff; --accent-soft: rgba(126,162,255,.15);
-    --ring: rgba(126,162,255,.4); --header: rgba(17,17,19,.75); --danger: #ff6b6b;
+    --ring: rgba(126,162,255,.4); --header: rgba(17,17,19,.75); --danger: #ff6b6b; --fav: #ffc83d; --fav-soft: rgba(255,200,61,.18);
     --shadow-cover: 0 1px 2px rgba(0,0,0,.5), 0 8px 18px -8px rgba(0,0,0,.8);
     --shadow-hover: 0 2px 4px rgba(0,0,0,.5), 0 18px 34px -12px rgba(0,0,0,.9);
     color-scheme: dark;
@@ -550,10 +550,17 @@ PAGE = r"""<!DOCTYPE html>
   #offBtn.busy { color: var(--accent); border-color: var(--accent); }
   #offBtn.busy .count { color: #fff; background: var(--accent); }
   /* On the cover: is the book on this device (check) or only in the library (cloud) */
-  .where { position: absolute; z-index: 2; right: 7px; bottom: 7px; width: 28px; height: 28px; border-radius: 50%;
+  .where, .fav { position: absolute; z-index: 2; right: 7px; bottom: 7px; width: 28px; height: 28px; border-radius: 50%;
            display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; color: #fff;
            background: rgba(20,20,24,.55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
            box-shadow: 0 0 0 1.5px rgba(255,255,255,.75), 0 2px 6px rgba(0,0,0,.35); }
+  .fav { right: 7px; top: 7px; bottom: auto; }
+  .fav::after { content: ""; position: absolute; inset: -10px; }
+  .fav:hover { transform: scale(1.1); }
+  .fav .ic { width: 17px; height: 17px; stroke-width: 2.1; }
+  .fav[aria-pressed=true] .ic { fill: var(--fav); stroke: var(--fav); }
+  .ffav .ic { color: var(--fav); fill: var(--fav); stroke: var(--fav); }
+  .ffav[aria-pressed=true] { background: var(--fav-soft); }
   .where .ic { width: 17px; height: 17px; stroke-width: 2.1; }
   .where::after { content: ""; position: absolute; inset: -10px; }   /* easier to hit with a finger */
   .where:hover { transform: scale(1.1); }
@@ -673,6 +680,7 @@ PAGE = r"""<!DOCTYPE html>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
   <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M9 3h9a1 1 0 0 1 1 1v14"/><path d="M5 8a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v13l-5-3.5L5 21Z"/></symbol>
   <symbol id="i-read" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.4L12 17.5l-5.8 3.1 1.1-6.4L2.6 9.6l6.5-.9Z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
   <symbol id="i-device" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
@@ -1083,6 +1091,12 @@ function bookClick(b) {
   };
 }
 
+// the star on the cover: the book in or out of Favorites (the folder ~fav), by the same per-book entries as a tick
+function starButton(b) {
+  const on = Shelves.has(drawn.map, FAV, b.id), label = on ? "Remove from Favorites" : "Add to Favorites";
+  return el("button", { class: "fav", type: "button", "aria-pressed": String(on), "aria-label": label, title: label,
+    on: e => { e.preventDefault(); e.stopPropagation(); saveShelves(Shelves.star(shelves(), b.id, !on, Date.now())); } }, icon("star"));
+}
 function card(b) {
   const cover = el("a", { class: "cover", href: readerUrl(b), title: "About the book" },
                    b.cover ? el("img", { src: b.cover, alt: "", loading: "lazy" }) : placeholder(b));
@@ -1090,6 +1104,7 @@ function card(b) {
   const shelf = el("div", { class: "shelf" }, cover);
   if (offline) shelf.append(el("button", { class: "where", type: "button",
     on: e => { e.preventDefault(); e.stopPropagation(); offline.toggleBook(b); } }, icon("cloud"), icon("device")));
+  if (Shelves) shelf.append(starButton(b));
   const title = el("a", { class: "title", href: readerUrl(b), title: b.title }, b.title);
   title.addEventListener("click", bookClick(b));
   const actions = el("div", { class: "actions" },
@@ -1168,6 +1183,7 @@ function renderList() {
 // like a folder, under the id UNFILED (never a folder's: those are <base36>-<6 base36>); a view of
 // this catalog only, nothing of it is stored in the folders or synced; no ⋯.
 const Shelves = window.LibraryShelves;
+const FAV = Shelves ? Shelves.FAV : "~fav";   // the Favorites folder (its shown name comes from Shelves.list)
 const SHELVES = "epubLibrary:shelves", FOLDER = PREFS + ":folder", UNFILED = "~unfiled";
 const bookIds = new Set(books.map(b => b.id));
 let folderId = null;
@@ -1188,7 +1204,7 @@ let drawn = { map: {}, live: [], open: null };   // what renderList drew with, f
 const foldersOf = (map, b, live = liveFolders(map)) => live.filter(f => Shelves.has(map, f.id, b.id));
 function cardFolders(b) {
   if (!Shelves) return null;
-  const all = foldersOf(drawn.map, b, drawn.live), names = all.filter(f => f.id !== drawn.open).map(f => f.name);
+  const all = foldersOf(drawn.map, b, drawn.live).filter(f => f.id !== FAV), names = all.filter(f => f.id !== drawn.open).map(f => f.name);
   if (!names.length) return null;
   const text = names.slice(0, 2).join(" · ") + (names.length > 2 ? ` +${names.length - 2}` : "");
   return el("div", { class: "bfolders", title: all.map(f => f.name).join(", ") }, icon("shelf"), el("span", {}, text));
@@ -1198,7 +1214,7 @@ function pageFolders(map, b) {
   const all = foldersOf(map, b);
   return all.length ? el("div", { class: "dfolders", role: "group", "aria-label": "In folders" }, ...all.map(f =>
     el("button", { class: "ftag", type: "button", "data-folder": f.id, title: `Open the folder "${f.name}"`, on: () => goFolder(f.id) },
-       icon("shelf"), el("b", {}, f.name)))) : null;
+       icon(f.id === FAV ? "star" : "shelf"), el("b", {}, f.name)))) : null;
 }
 // from a book page: the page (and its sheet) leave history first, then the folder opens as its one step
 function goFolder(id) {
@@ -1217,7 +1233,9 @@ const folderBooks = (map, f) => f.id !== UNFILED ? books.filter(b => Shelves.has
 // meanwhile, or Not in folders with no folders left: All books)
 function renderFolders(map) {
   const live = liveFolders(map);
-  let open = live.find(f => f.id === folderId) || (folderId === UNFILED && live.length ? { id: UNFILED } : null);
+  // Favorites is in the strip while it holds a book or is the open folder (an empty one, after the last unstar, stays on view)
+  const shown = live.filter(f => f.id !== FAV || f.id === folderId || folderBooks(map, f).length);
+  let open = live.find(f => f.id === folderId) || (folderId === UNFILED && shown.length ? { id: UNFILED } : null);
   if (folderId !== null && !open && Shelves) {   // gone (deleted on another device): All books, its step left
     folderId = null;
     try { localStorage.setItem(FOLDER, ""); } catch {}
@@ -1225,20 +1243,21 @@ function renderFolders(map) {
   }
   if (!$("folderMenu").hidden && menuFor !== null && (!open || open.id !== menuFor)) closeMenu(false);   // its folder went
   const strip = $("folders");
-  strip.hidden = !live.length;
-  const chip = (id, ...label) => el("button", { class: "chip fchip", type: "button", "data-folder": id,
+  strip.hidden = !shown.length;
+  const chip = (id, ...label) => el("button", { class: "chip fchip" + (id === FAV ? " ffav" : ""), type: "button", "data-folder": id,
     "aria-pressed": String((folderId || "") === id), on: () => { if ((folderId || "") !== id) openFolder(id || null); } }, ...label);
   const menuOn = id => String(!$("folderMenu").hidden && menuFor === id);
   // the open folder's chip carries its ⋯ (a button of its own beside it: buttons don't nest)
   const more = f => el("span", { class: "fopen" }, chip(f.id, ...chipLabel(map, f)),
-    el("button", { class: "chip fmore", type: "button", title: "Rename, download or delete", "aria-label": `Rename, download or delete "${f.name}"`,
+    el("button", { class: "chip fmore", type: "button", title: f.id === FAV ? "Download" : "Rename, download or delete",
+      "aria-label": (f.id === FAV ? "Download" : "Rename, download or delete") + ` "${f.name}"`,
       "aria-haspopup": "menu", "aria-controls": "folderMenu", "aria-expanded": menuOn(f.id),
       on: e => { e.stopPropagation(); menuOn(f.id) === "true" ? closeMenu() : openMenu(f.id); } }, "⋯"));
   // the folders, then ＋, Not in folders, then All books at the right end (the owner's choice); those
   // two: an icon and a short label (Unfiled, All), the full meaning in their title and name
   const named = (c, name, n = "") => { c.title = name; c.setAttribute("aria-label", name + n); return c; };
   const unfiled = folderBooks(map, { id: UNFILED }).length;
-  strip.replaceChildren(...live.map(f => f.id === folderId ? more(f) : chip(f.id, ...chipLabel(map, f))),
+  strip.replaceChildren(...shown.map(f => f.id === folderId ? more(f) : chip(f.id, ...chipLabel(map, f))),
     el("button", { class: "chip fadd", type: "button", title: "New folder", "aria-label": "New folder",
       "aria-haspopup": "dialog", "aria-controls": "folderMenu", "aria-expanded": menuOn(null),
       on: e => { e.stopPropagation(); menuOn(null) === "true" ? closeMenu() : openMenu(null); } }, "＋"),
@@ -1247,7 +1266,7 @@ function renderFolders(map) {
   placeMenu();
   return open;
 }
-const chipLabel = (map, f) => [icon("shelf"), el("span", { class: "flabel" }, f.name), el("b", { class: "count" }, folderBooks(map, f).length)];
+const chipLabel = (map, f) => [icon(f.id === FAV ? "star" : "shelf"), el("span", { class: "flabel" }, f.name), el("b", { class: "count" }, folderBooks(map, f).length)];
 // At most one folder step above All books: another folder replaces it, All books leaves it (as
 // closing a book page does), so Back from any folder goes to All books
 const onFolderStep = () => !!(history.state && history.state.folder && !history.state.book);
@@ -1263,7 +1282,7 @@ function openFolder(id, push = true) {
 }
 // At start: the folder of this history step, else the one open last here (then Back leads to All books)
 {
-  const st = history.state || {}, live = id => (f => id === UNFILED ? f.length > 0 : f.some(g => g.id === id))(liveFolders(shelves()));
+  const st = history.state || {}, live = id => (map => (f => id === UNFILED ? f.some(g => g.id !== FAV || folderBooks(map, g).length) : f.some(g => g.id === id))(liveFolders(map)))(shelves());
   if (st.folder !== undefined) {
     folderId = st.folder || null;
     if (folderId && Shelves && !live(folderId)) { folderId = null; history.replaceState({}, ""); }   // gone meanwhile
@@ -1409,7 +1428,8 @@ function openMenu(id) {
     const n = folderBooks(shelves(), { id }).length, zip = $("folderMenuItems").querySelector("[data-act=zip]");
     zip.disabled = !n;
     zip.title = n ? "" : "No books in this folder";
-    menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]"));
+    for (const a of ["rename", "delete"]) $("folderMenuItems").querySelector(`[data-act=${a}]`).hidden = id === FAV;   // Favorites: fixed
+    menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]:not([hidden]):not(:disabled)") || zip);
   }
 }
 // focus: back to the button it came from (when it is still there)
@@ -1458,6 +1478,7 @@ nameField($("folderMenuName"), $("folderMenuGo"), $("folderMenuErr"), name => {
 $("folderMenu").addEventListener("click", e => {
   const act = e.target.closest("[data-act]"), id = menuFor;
   if (!act || id === null) return;
+  if (id === FAV && ["rename", "delete", "yes"].includes(act.dataset.act)) return;
   if (act.dataset.act === "rename") menuName("Rename", menuFolderName() || "", "Save");
   else if (act.dataset.act === "zip") {
     const name = menuFolderName(), files = folderBooks(shelves(), { id }).map(b => b.file);

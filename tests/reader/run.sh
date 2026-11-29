@@ -51,6 +51,7 @@ wait "${PIDS[@]}"   # the checks, not the server
 # the folders check after the others, not beside them: its own library build and three more Chromes
 # slow the per-book checks enough to break the timing of scroll.mjs
 node $T/folders.mjs $B > "$LOGS/0-folders.txt" 2>&1
+node $T/favorites.mjs $B > "$LOGS/0-favorites.txt" 2>&1
 node $T/book-folders.mjs $B > "$LOGS/0-book-folders.txt" 2>&1
 # the app's theme (catalog and reader), also with a library of its own, after the others likewise
 node $T/theme.mjs $B > "$LOGS/0-theme.txt" 2>&1
