@@ -197,11 +197,18 @@ $p = Get-SyncZipPlan $Given.root ([string[]]@('a.epub'))
 $Out.one = $p.Status
 $p = Get-SyncZipPlan $Given.root ([string[]]@('a.epub', 'x/Gone.epub'))
 $Out.count = @{ status = $p.Status; message = $p.Message }
-""", {"root": str(root)})
+$p = Get-SyncZipPlan $Given.root ([string[]]@($Given.odd))
+$Out.odd = @{ status = $p.Status; message = $p.Message }
+""", {"root": str(root), "odd": ".\ufeff/a.epub"})
     assert got["none"] == {"status": 404, "message": TEXTS[404]}
     assert got["size"] == {"status": 413, "message": TEXTS[413]}
     assert got["one"] == 200
     assert got["count"] == {"status": 413, "message": TEXTS[413]}
+    # "." + U+FEFF is an ordinary segment (not "."): looked up, not found, as in Python
+    assert got["odd"] == {"status": 404, "message": TEXTS[404]}
+    with pytest.raises(ls.ZipRefused) as e:
+        ls.zip_plan(str(root), [".\ufeff/a.epub"])
+    assert e.value.status == 404
     # the same as Python: Not found.txt counts as an entry
     monkeypatch.setattr(ls, "ZIP_MAX_ENTRIES", 1)
     with pytest.raises(ls.ZipRefused) as e:
@@ -364,7 +371,8 @@ def test_form_reads_as_python(tmp_path):
               b"name&book=&&book=%zz.epub&book=%%41%4", b"book=%C3%89mile.epub", "book=Émile%20N.epub".encode(),
               b"book=%FF.epub", b"\xff", "book=%C3é".encode(), b"book=%E2%82%AC%2B+%25&name=%F0%9F%98%80",
               b"\xef\xbb\xbfname=a", b"name=a=b", b"x=%ED%A0%80", b"other=%C3", b"=&name=&book",
-              "name=Jane%20Doe%20-%20A%20Quiet%20Harbour%20%23%25%2B%26".encode()]
+              "name=Jane%20Doe%20-%20A%20Quiet%20Harbour%20%23%25%2B%26".encode(),
+              "na\u00adme=b&\ufeffbook=c.epub".encode()]   # characters culture-sensitive compares ignore
     got = run_ps(tmp_path, r"""
 $list = New-Object Collections.ArrayList
 foreach ($b in $Given.bodies) {

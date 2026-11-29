@@ -25,6 +25,7 @@
 #   New-SyncZipPage $status $message                      -> an HTML error answer @{ Status; Type; Body }
 #   [LibraryZip]::TryReserve(), Release(), Write($stream, $plan.Entries), Start($stream, $plan.Entries, $closer)
 #   $SyncZipBusy                                          -> the 503 text when TryReserve() says no
+#   [LibraryZip] exists only after Get-SyncZipPlan (Initialize-SyncZip) has run: plan first, then TryReserve
 #
 # Windows PowerShell 5.1 only: no ??, no ternary, no -Parallel, no -AsHashtable. ASCII only (5.1
 # reads a .ps1 without BOM in the ANSI code page).
@@ -1287,7 +1288,9 @@ function Test-SyncZipPath([string]$path) {
   if ($path.IndexOf([char]0) -ge 0 -or $path.IndexOf([char]92) -ge 0 -or $path.IndexOf([char]58) -ge 0 -or
       $path[0] -eq [char]47) { return $false }
   foreach ($seg in $path.Split([char]47)) {
-    if ($seg.Length -eq 0 -or $seg -ceq '.' -or $seg -ceq '..') { return $false }
+    # ordinal: -ceq is culture-sensitive and ignores characters like U+FEFF ('.' + U+FEFF is not '.')
+    if ($seg.Length -eq 0 -or [string]::Equals($seg, '.', [StringComparison]::Ordinal) -or
+        [string]::Equals($seg, '..', [StringComparison]::Ordinal)) { return $false }
   }
   if (Test-SyncPrivate ('/' + $path)) { return $false }
   return $path.ToLowerInvariant().EndsWith('.epub', [StringComparison]::Ordinal)
@@ -1425,9 +1428,10 @@ function ConvertFrom-SyncForm([byte[]]$body) {
     $k = ConvertFrom-SyncFormPart $k
     $v = ConvertFrom-SyncFormPart $v
     if ($null -eq $k -or $null -eq $v) { return $null }
-    if ($k -ceq 'name') {
+    # ordinal, as Python: -ceq would ignore a leading BOM (U+FEFF) and take '<BOM>name' for 'name'
+    if ([string]::Equals($k, 'name', [StringComparison]::Ordinal)) {
       if ($null -eq $name) { $name = $v }
-    } elseif ($k -ceq 'book') {
+    } elseif ([string]::Equals($k, 'book', [StringComparison]::Ordinal)) {
       [void]$books.Add($v)
     }
   }
