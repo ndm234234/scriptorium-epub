@@ -47,7 +47,7 @@ the other person's catalog, and they put it into their Favorites or a folder the
   `#book=<id>` that matches a book opens its book page as a click on its cover does (a history
   step, so Back returns to the catalog), then the mark is removed from the address with
   `history.replaceState` so a reload doesn't reopen it. Two files with the same id: the first in
-  the catalog's sort. No match: the catalog opens and a note says "This book is no longer in the
+  the catalog's data. No match: the catalog opens and a note says "This book is no longer in the
   library." (shown once).
 - **Not signed in.** The gate's sign-in page keeps the address, `#book=` included; after signing
   in, the page reloads it and the catalog opens the book.

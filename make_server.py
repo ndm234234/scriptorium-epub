@@ -1076,6 +1076,7 @@ function requestClose() {
   if (steps) history.go(-steps);     // drop the book page (and its folder sheet) from history
 }
 addEventListener("popstate", e => {
+  if (location.hash.startsWith("#book=")) return;   // a link set in an open tab: the hashchange handler owns this entry
   if (!(e.state && e.state.pick)) closePick(false);   // Back with the phone's folder sheet open: only the sheet closes
   const key = e.state && e.state.book, b = key && books.find(x => x.href === key);
   if (!key) { const f = (e.state && e.state.folder) || null; if (f !== folderId) openFolder(f, false); }
@@ -1335,7 +1336,19 @@ function openShared(tail) {
   if (!b) toast("This book is no longer in the library.");
   else if (!current || current.href !== b.href) showDetail(b);
 }
-addEventListener("hashchange", () => openShared(takeShared()));
+// A link set in an open tab: the browser made a history entry for it (state null, popstate came
+// first and was skipped). That entry is reused: the folder stays, the book page takes the screen.
+// A book that is gone: the entry is dropped again and the screen stays as it was.
+addEventListener("hashchange", () => {
+  const tail = takeShared();
+  if (tail === null) return;
+  let id = null;
+  try { id = decodeURIComponent(tail); } catch {}
+  const b = id === null ? null : books.find(x => x.id === id);
+  if (!b) { history.back(); toast("This book is no longer in the library."); return; }
+  history.replaceState(folderId ? { folder: folderId, book: b.href } : { book: b.href }, "");
+  if (!current || current.href !== b.href) { closePick(false); openDetail(b); }
+});
 
 // The book page's Folders button: a list of the folders, ticked = the book is in it, a tick or an
 // untick saves at once; at the end ＋ New folder (a name field; the new folder holds the book). On a

@@ -176,6 +176,31 @@ ok(!(await opened(L)), "6. a reload does not open the book again");
 await L.eval(`location.hash = "#book=" + encodeURIComponent(${JSON.stringify(b3.id)}); 0`);
 await L.waitFor("!document.getElementById('detail').hidden", 5000).catch(() => {});
 ok(await opened(L) && await dtitle(L) === b3.title && await L.eval("location.hash") === "", "7. a hash set in an open catalog opens the book, the mark goes");
+// 7b. in a folder, with another book page open: the folder stays, the entry the browser made is reused
+await catalog(L, HTTP);
+const fid7 = await L.eval(`(() => { const r = Shelves.create(shelves(), "Shelf", Date.now(), nameColl.compare);
+  saveShelves(Shelves.setBook(r.map, r.id, books[0].id, true, Date.now())); return r.id; })()`);
+await sleep(300);
+await L.eval(`document.querySelector('#folders button.fchip[data-folder="${fid7}"]').click(); 0`); await sleep(400);
+const bA = await L.eval(`(b => ({ id: b.id, href: b.href, title: b.title }))(books.find(b => b.id !== ${JSON.stringify(b3.id)} && document.querySelector('#list .book[data-key="' + CSS.escape(b.href) + '"]') ) || books[0])`);
+await L.eval(`showDetail(books.find(b => b.href === ${JSON.stringify(bA.href)})); 0`); await sleep(500);
+const len0 = await L.eval("history.length");
+await L.eval(`location.hash = "#book=" + encodeURIComponent(${JSON.stringify(b3.id)}); 0`); await sleep(600);
+ok(await opened(L) && await dtitle(L) === b3.title && await L.eval("location.hash") === "" && await L.eval("folderId") === fid7
+  && await L.eval("localStorage.getItem(FOLDER)") === fid7, "7. in a folder with a book page open: the other book's page opens, the folder stays");
+ok(await L.eval("history.length") === len0 + 1 && await L.eval("history.state.book") === b3.href && await L.eval("history.state.folder") === fid7, "7. one history step added (the browser's own), holding the book and the folder");
+await L.eval("document.querySelector('#detail .dback').click()"); await sleep(700);
+ok(await opened(L) && await dtitle(L) === bA.title, `7. Catalog goes to the page that was open before (${await dtitle(L)})`);
+await L.eval("document.querySelector('#detail .dback').click()"); await sleep(700);
+ok(!(await opened(L)) && await L.eval("folderId") === fid7, "7. one more: the folder's list, no book page");
+// the same book again, and an unknown id, by hashchange
+await L.eval(`showDetail(books.find(b => b.href === ${JSON.stringify(bA.href)})); 0`); await sleep(500);
+await L.eval(`location.hash = "#book=" + encodeURIComponent(${JSON.stringify(bA.id)}); 0`); await sleep(500);
+ok(await opened(L) && await dtitle(L) === bA.title && await L.eval("location.hash") === "" && await L.eval("folderId") === fid7, "7. the book already open: stays open, the mark goes");
+const len1 = await L.eval("history.length");
+await L.eval(`location.hash = "#book=nope"; 0`); await sleep(800);
+ok(await toastNow(L) === "This book is no longer in the library." && await L.eval("folderId") === fid7 && await opened(L) && await dtitle(L) === bA.title
+  && await L.eval("location.hash") === "" && await L.eval("history.state.book") === bA.href, "7. an unknown id in a folder: the toast, folder and page kept, the extra step dropped");
 
 // 8. a folder remembered in the tab
 await catalog(L, HTTP);
