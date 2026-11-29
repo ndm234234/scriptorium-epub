@@ -1121,7 +1121,25 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
         for src, name in images.items():
             zf.write(src, "OEBPS/" + name, compress_type=zipfile.ZIP_STORED)
     check_epub(tmp)
+    durable(tmp)
     os.replace(tmp, out)
+    durable(out.parent)
+
+
+def durable(path: Path) -> None:
+    """Make a file (or a folder's list of files) reach the disk now, not when the system gets
+    round to it: the work folder of a book read for hours is removed right after the book is
+    written, and a power cut in between must not leave an empty book and no work."""
+    try:                         # (Windows syncs only a file open for writing, and can't open a folder)
+        fd = os.open(path, os.O_RDONLY if Path(path).is_dir() else os.O_RDWR | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def check_epub(path: Path) -> None:
@@ -1215,11 +1233,16 @@ class Progress:
             self.shown = False
 
 
-def estimate(pages: int, gpu: bool = False) -> str:
-    """Time of the whole recognition: about a minute a page on a CPU; on a graphics card
-    about 1.4 times faster (measured on a GTX 1050 Ti, a newer card is faster still)."""
-    minutes = round(pages / 1.4) if gpu else pages
-    return f"~{minutes} min" if minutes < 60 else f"~{minutes / 60:.1f} h"
+def duration(seconds: float) -> str:
+    """How long it took, as people say it: "7 h 35 min 5 s", "12 min 3 s", "9 s".
+
+    Said at the end rather than guessed at the start: a guess was far off on another computer
+    or with a graphics card."""
+    s = round(seconds)
+    h, m, s = s // 3600, s // 60 % 60, s % 60
+    if h:
+        return f"{h} h {m} min {s} s"
+    return f"{m} min {s} s" if m else f"{s} s"
 
 
 def tab_completer(suggestion: str):
@@ -1253,11 +1276,22 @@ def ask(prompt: str, default: str) -> str:
 
 def book_meta(pdf: Path, args) -> tuple[str, str, int]:
     """Title, author and the number of pages. What was found is only a suggestion (it can be
-    wrong): it is asked, unless --yes, --title/--author, or no terminal to ask in."""
+    wrong): it is asked, unless --yes, --title/--author, or no terminal to ask in. A book whose
+    reading was stopped goes on with what was given when it was started, without asking again."""
     info = read_info(pdf)
-    first = run(["pdftotext", "-f", "1", "-l", "5", "-enc", "UTF-8", str(pdf), "-"]).stdout.decode("utf-8", "replace")
-    title, author = guess_meta(pdf, info, args, first)
-    if not args.yes and sys.stdin.isatty() and (args.title is None or args.author is None):
+    saved = None
+    if getattr(args, "out", None) is not None and (args.title is None or args.author is None):
+        from pdf2epub_parts.hybrid import saved_meta
+        saved = saved_meta(pdf, args.out)
+    if saved:
+        title = saved[0] if args.title is None else args.title
+        author = saved[1] if args.author is None else args.author
+        print(f"\n📄 {pdf.name}: going on with «{title}», {author or '—'} "
+              "(as given when it was started; --title / --author to change)")
+    else:
+        first = run(["pdftotext", "-f", "1", "-l", "5", "-enc", "UTF-8", str(pdf), "-"]).stdout.decode("utf-8", "replace")
+        title, author = guess_meta(pdf, info, args, first)
+    if not saved and not args.yes and sys.stdin.isatty() and (args.title is None or args.author is None):
         print(f"\n📄 {pdf.name}: Enter keeps the suggestion, Tab puts it in to change it")
         if args.title is None:
             title = ask("Title ", title)
@@ -1434,11 +1468,10 @@ def main() -> int:
         if engine is None:
             print("⚠️  The recognition engine is not available: using quick mode (the PDF text layer only)")
         else:
-            pages = sum(len([n for n in args.only if n <= job[4]]) if args.only else job[4] for job in jobs)
-            print(f"⏱️  {estimate(pages, engine.gpu is not None)} for {pages} pages "
-                  "(it can be stopped with Ctrl+C: a draft of the whole book is made, "
-                  "and it goes on from the same page next time)\n")
+            print("ℹ️  It can be stopped with Ctrl+C: a draft of the whole book is made, "
+                  "and it goes on from the same page next time\n")
 
+    run_started = time.time()
     for pdf, out, title, author, _ in jobs:
         print(f"⏳ {pdf.name} ...", flush=True)
         started = time.time()
@@ -1459,17 +1492,18 @@ def main() -> int:
             if draft is not None:
                 print(f"\n📝 A draft to look at: {draft}\n"
                       "   (the pages not checked yet are from the fast reading, with its mistakes)")
-            print(f"\n⏸️  Stopped. Everything recognised so far is kept: run it again to go on "
-                  f"from the same page.")
+            print(f"\n⏸️  Stopped after {duration(time.time() - run_started)}. Everything recognised "
+                  "so far is kept: run it again to go on from the same page.")
             return 130
         except Exception as e:        # one bad PDF must not stop the rest
             print(f"❌ {pdf.name}: {e}")
             failed += 1
             continue
-        print(f"✅ {out.name}: {summary} ({time.time() - started:.0f} s)")
+        print(f"✅ {out.name}: {summary} ({duration(time.time() - started)})")
         done += 1
 
-    print(f"\nDone: {done} converted, {skipped} skipped, {failed} failed. Books are in {out_dir}/")
+    print(f"\nDone in {duration(time.time() - run_started)}: {done} converted, {skipped} skipped, "
+          f"{failed} failed. Books are in {out_dir}/")
     if done and args.only:
         print(f"Have a look; the whole book: the same command without {'--pages' if args.pages else '--page'}"
               + (" (the pages recognised now are not read again)" if engine else ""))

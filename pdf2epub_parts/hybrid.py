@@ -52,6 +52,48 @@ def _write(path: Path, text: str) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(part, path)
+    base.durable(path.parent)
+
+
+# ---- pages that survive a power cut
+# A page read (fast, accurate, merged) ends with the checksum of its text. The work folder may be
+# on a shared folder (VMware, WSL2's /mnt/c), where writing to the disk is only as sure as the
+# layers under it: after a power cut a page could come back cut short and its text be lost
+# without a word. A page whose checksum does not match is read again.
+_SEAL = re.compile(r"\n<!-- pdf2epub sha256 ([0-9a-f]{64}) -->\n\Z")
+
+
+def _seal(text: str) -> str:
+    return f"{text}\n<!-- pdf2epub sha256 {hashlib.sha256(text.encode('utf-8')).hexdigest()} -->\n"
+
+
+def _unseal(data: str) -> str:
+    m = _SEAL.search(data)
+    return data[:m.start()] if m else data
+
+
+def _sealed_ok(path: Path) -> bool:
+    try:
+        data = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    m = _SEAL.search(data)
+    return bool(m) and hashlib.sha256(data[:m.start()].encode("utf-8")).hexdigest() == m.group(1)
+
+
+def check_pages(work: Path, log) -> None:
+    """Remove the pages that came back damaged, so they are read again. A work folder started
+    before pages had checksums keeps its pages as they are (they can't be checked)."""
+    marker = work / "sealed"
+    files = [f for sub in ("fast", "acc", "merged") for f in (work / sub).glob("page-*.html")]
+    if not marker.exists():
+        if any(not _SEAL.search(f.read_text(encoding="utf-8", errors="replace")) for f in files):
+            return                                   # an older work folder
+        _write(marker, "")
+    for f in files:
+        if not _sealed_ok(f):
+            log(f"{f.parent.name}/{f.name}: damaged (cut short by a power cut?), it is made again")
+            f.unlink()
 
 
 def _fmt(seconds: float) -> str:
@@ -418,6 +460,28 @@ def _reading(status, label: str):
         status("")
 
 
+def work_dir(pdf: Path, root: Path) -> Path:
+    """Where the pages of a book being read are kept until the book is made."""
+    return root / ".pdf2epub-work" / base.safe_name(pdf.stem)
+
+
+def save_meta(work: Path, sha256: str, title: str, author: str) -> None:
+    """The title and author given at the start, so that going on doesn't ask them again."""
+    _write(work / "meta.json", json.dumps({"sha256": sha256, "title": title, "author": author}, ensure_ascii=False))
+
+
+def saved_meta(pdf: Path, root: Path) -> tuple[str, str] | None:
+    """(title, author) of a book whose reading was stopped, None for a book not started (or
+    another PDF under the same name)."""
+    try:
+        meta = json.loads((work_dir(pdf, root) / "meta.json").read_text(encoding="utf-8"))
+        if meta["sha256"] == _sha256(pdf):
+            return meta["title"], meta["author"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -454,7 +518,7 @@ def convert_hybrid(pdf: Path, out: Path, title: str, author: str, lang: str | No
     only: a trial of only these pages (1-based); the pages it reads stay in the work folder
     (under work_root, default: next to out), so the whole book goes on from them.
     """
-    work = (work_root or out.parent) / ".pdf2epub-work" / base.safe_name(pdf.stem)
+    work = work_dir(pdf, work_root or out.parent)
     for sub in ("fast", "acc", "merged", "images"):
         (work / sub).mkdir(parents=True, exist_ok=True)
     log_file = (work / "log.txt").open("a", encoding="utf-8")
@@ -515,14 +579,29 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
     # the cache belongs to one PDF: another file under the same name starts over
     stamp = {"sha256": _sha256(pdf), "pages": total}
     stamp_path = work / "source.json"
-    if stamp_path.exists() and json.loads(stamp_path.read_text()) != stamp:
+    try:
+        same = json.loads(stamp_path.read_text()) == stamp if stamp_path.exists() else True
+    except (OSError, ValueError):
+        # damaged: the title and author file knows the PDF too
+        same = saved_meta(pdf, work.parent.parent) is not None
+        log("source.json is damaged: " + ("the same PDF, going on" if same else "starting over"))
+    if not same:
         log("another PDF under the same name: starting over")
         for sub in ("fast", "acc", "merged", "images"):
             shutil.rmtree(work / sub, ignore_errors=True)
             (work / sub).mkdir()
         report_path.unlink(missing_ok=True)
     _write(stamp_path, json.dumps(stamp))
-    report = json.loads(report_path.read_text()) if report_path.exists() else {"pages": {}}
+    save_meta(work, stamp["sha256"], title, author)
+    try:
+        report = json.loads(report_path.read_text()) if report_path.exists() else {"pages": {}}
+        if not isinstance(report.get("pages"), dict):
+            raise ValueError("no pages")
+    except (OSError, ValueError, AttributeError):
+        # damaged: every page is put together again from its readings, which are kept apart
+        log("report.json is damaged: the pages are put together again from their readings")
+        report = {"pages": {}}
+    check_pages(work, log)
 
     def recognise(mode: str, wanted: list[int], keep) -> None:
         """keep(page number, html) for every page recognised; a failing run is tried again in
@@ -543,7 +622,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
             keep(n, got.get(n - 1, ""))
 
     def read(path: Path) -> str:
-        return path.read_text(encoding="utf-8") if path.exists() else ""
+        return _unseal(path.read_text(encoding="utf-8")) if path.exists() else ""
 
     def heads_offset() -> int | None:
         for files in (fast_file, acc_file):
@@ -561,7 +640,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
         missing = [n for n in numbers if not fast_file(n).exists() and n not in blank_pages]
         if missing:
             progress(f"⚡ fast recognition of {len(missing)} page(s)…")
-            recognise("fast", missing, lambda n, h: _write(fast_file(n), h))
+            recognise("fast", missing, lambda n, h: _write(fast_file(n), _seal(h)))
 
         # running heads ("22 INTRODUCTION") are not text: the page numbers in them tell them apart
         offset = heads_offset()
@@ -585,7 +664,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
             batch = todo[i:i + ACC_BATCH]
             need = [n for n in batch if not acc_file(n).exists() and n not in blank_pages]
             if need:
-                timed(need, lambda: recognise("accurate", need, lambda n, h: _write(acc_file(n), h)))
+                timed(need, lambda: recognise("accurate", need, lambda n, h: _write(acc_file(n), _seal(h))))
                 recognised += len(need)
                 # a blank page where fast read text: the reading failed (e.g. its server died);
                 # read it once more, and if it is still blank, don't keep it
@@ -593,7 +672,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                     if acc_file(n).exists() and not read(acc_file(n)).strip() and \
                             len(re.findall(r"\w+", text_of(read(fast_file(n))))) >= BLANK_SUSPECT:
                         log(f"page {n}: accurate came back blank, reading it again")
-                        timed([n], lambda: recognise("accurate", [n], lambda k, h: _write(acc_file(k), h)))
+                        timed([n], lambda: recognise("accurate", [n], lambda k, h: _write(acc_file(k), _seal(h))))
                         if not read(acc_file(n)).strip():
                             acc_file(n).unlink()
                             blank.add(n)
@@ -601,7 +680,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                 if n in blank_pages:
                     report["pages"][str(n)] = {"source": "empty", "retried": False, "reason": "blank", "seconds": 0}
                     _write(report_path, json.dumps(report, ensure_ascii=False, indent=1))
-                    _write(merged_file(n), "")
+                    _write(merged_file(n), _seal(""))
                     log(f"page {n}: empty (blank, not read)")
                     done_now += 1
                     progress(f"📄 page {n}/{numbers[-1]} · {page_note('empty', {}, False)} · ⏱ {_short(0)}"
@@ -655,7 +734,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                 seconds = round(spent.get(n, 0.0))
                 report["pages"][str(n)] = {"source": source, "retried": retried, **info, "seconds": seconds}
                 _write(report_path, json.dumps(report, ensure_ascii=False, indent=1))
-                _write(merged_file(n), merged)
+                _write(merged_file(n), _seal(merged))
                 log(f"page {n}: {source} {info} {seconds} s")
                 done_now += 1
                 elapsed = time.time() - started
@@ -757,13 +836,13 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
                 if picture:
                     page_html = f'<p><img src="{_escape(str(picture))}" alt="page {n}"/></p>'
                     entry.update(source="picture", reason="title page")
-                    _write(merged_file(n), page_html)
+                    _write(merged_file(n), _seal(page_html))
                     _write(report_path, json.dumps(report, ensure_ascii=False, indent=1))
                     log(f"page {n}: title page kept as a picture")
             here = page_blocks(strip_running_heads(page_html, n, offset), n)
             if any(b.kind == "table" for b in here) and n in by_number:
                 fast = work / "fast" / f"page-{n:04d}.html"
-                fast_here = page_blocks(strip_running_heads(fast.read_text(encoding="utf-8"), n, offset), n) \
+                fast_here = page_blocks(strip_running_heads(_unseal(fast.read_text(encoding="utf-8")), n, offset), n) \
                     if fast.is_file() else []
                 here = drawn_tables(here, fast_here, by_number[n], pdf, work / "images", log)
             blocks += here

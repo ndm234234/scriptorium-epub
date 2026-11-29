@@ -155,6 +155,76 @@ class HybridTest(unittest.TestCase):
         self.assertNotIn("fast", [m for m, _ in second.calls], "fast pages are cached")
         check_epub(self.out)
 
+    # ---------------------------------------------------------------- a power cut
+
+    def stop_after_two(self):
+        with mock.patch.object(hy, "ACC_BATCH", 1), self.assertRaises(KeyboardInterrupt):
+            self.convert(FakeEngine(interrupt_on=2))
+
+    def test_page_cut_short_is_read_again(self):
+        """A page that came back cut short (a power cut on a shared folder) is read again, not
+        taken as it is: its text would be lost without a word."""
+        def cut(sub, n):
+            f = self.work() / sub / f"page-{n:04d}.html"
+            f.write_text(f.read_text(encoding="utf-8")[:20], encoding="utf-8")     # its end is gone
+
+        self.stop_after_two()
+        cut("merged", 1)                    # its reading is sound: put together again, not read
+        cut("merged", 2)
+        cut("acc", 2)                       # nothing sound of the careful reading: read again
+        second = FakeEngine()
+        self.convert(second, keep_work=True)
+        self.assertEqual(second.accurate_pages(), [1, 2], "page 2 read again, page 3 not read before")
+        for n in (1, 2):
+            self.assertIn(SENTENCES[n - 1], (self.work() / "merged" / f"page-{n:04d}.html").read_text(encoding="utf-8"))
+        self.assertIn("damaged", (self.work() / "log.txt").read_text(encoding="utf-8"))
+        check_epub(self.out)
+
+    def test_damaged_report_puts_the_pages_together_again(self):
+        self.stop_after_two()
+        (self.work() / "report.json").write_text('{"pages": {"1": {"sou', encoding="utf-8")
+        second = FakeEngine()
+        self.convert(second, keep_work=True)
+        self.assertEqual(second.accurate_pages(), [2], "the readings kept are used, only the page not read is read")
+        report = json.loads((self.work() / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(report["pages"]), ["1", "2", "3"])
+        check_epub(self.out)
+
+    def test_damaged_source_stamp_goes_on_with_the_same_pdf(self):
+        self.stop_after_two()
+        (self.work() / "source.json").write_text("{", encoding="utf-8")
+        second = FakeEngine()
+        self.convert(second)
+        self.assertEqual(second.accurate_pages(), [2], "not started over")
+
+    def test_older_work_folder_without_checksums_is_kept(self):
+        """A book stopped by a version before checksums goes on from its pages as they are."""
+        self.stop_after_two()
+        for f in self.work().rglob("page-*.html"):
+            f.write_text(hy._unseal(f.read_text(encoding="utf-8")), encoding="utf-8")
+        (self.work() / "sealed").unlink()
+        second = FakeEngine()
+        self.convert(second)
+        self.assertEqual(second.accurate_pages(), [2])
+
+    def test_book_reaches_the_disk_before_the_work_goes(self):
+        synced = []
+        real = hy.base.durable
+        with mock.patch.object(hy.base, "durable", side_effect=lambda p: (synced.append(Path(p)), real(p))):
+            self.convert(FakeEngine())
+        part = self.out.with_name(self.out.name + ".part")
+        self.assertIn(part, synced, "the book's file is written to the disk before it takes its name")
+        self.assertIn(self.out.parent, synced, "and so is its name")
+        self.assertFalse(self.work().exists())
+
+    def test_stopped_book_keeps_its_title_and_author(self):
+        """Going on doesn't ask the title and author again: they are kept with the stopped book."""
+        with mock.patch.object(hy, "ACC_BATCH", 1), self.assertRaises(KeyboardInterrupt):
+            self.convert(FakeEngine(interrupt_on=1))
+        self.assertEqual(hy.saved_meta(self.pdf, self.out.parent), ("Book", "Author"))
+        self.convert(FakeEngine())
+        self.assertIsNone(hy.saved_meta(self.pdf, self.out.parent), "a finished book is asked anew")
+
     def draft(self):
         return self.out.parent / "Drafts" / "book (draft).epub"
 
@@ -655,12 +725,12 @@ class PageNoteTest(unittest.TestCase):
 
 
 class TimeTest(unittest.TestCase):
-    def test_estimate(self):
+    def test_duration(self):
         import pdf2epub
-        self.assertEqual(pdf2epub.estimate(9), "~9 min")
-        self.assertEqual(pdf2epub.estimate(228), "~3.8 h")
-        self.assertEqual(pdf2epub.estimate(228, gpu=True), "~2.7 h")
-        self.assertEqual(pdf2epub.estimate(10, gpu=True), "~7 min")
+        self.assertEqual(pdf2epub.duration(9.4), "9 s")
+        self.assertEqual(pdf2epub.duration(12 * 60 + 3), "12 min 3 s")
+        self.assertEqual(pdf2epub.duration(7 * 3600 + 35 * 60 + 5), "7 h 35 min 5 s")
+        self.assertEqual(pdf2epub.duration(3600), "1 h 0 min 0 s")
 
     def test_time_left_counts_only_recognised_pages(self):
         self.assertEqual(hy.time_left(elapsed=240, recognised=2, remaining=3), 360)

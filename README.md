@@ -629,7 +629,13 @@ Every page is read from its picture, the way a person reads it, by
    the careful pass dropped are put back in place.
 3. All questions (author, title) are asked before the long part starts, so it can run
    unattended. It can be stopped any time (Ctrl+C, power off): the next run goes on from
-   the same page. The work lives in `In/.pdf2epub-work/` and is removed when the book is done.
+   the same page, with the title and author given at the start, without asking them again
+   (`--title` / `--author` change them). The work lives in `In/.pdf2epub-work/` and is removed
+   when the book is done. A power cut is the same as Ctrl+C, without the draft: every page is
+   written whole or not at all, and carries a checksum, so a page that comes back damaged (a
+   shared folder may not reach the disk as surely as the system's own) is made again rather than
+   lost; at most the four pages being read at the moment are read again. The book is on the disk
+   before its work is removed.
 4. Stopped with Ctrl+C during the careful pass, it first makes a draft of the whole book to look
    at: `In/Drafts/<book> (draft).epub`, titled `<title> (draft: 120 of 228 pages checked)`. The
    pages checked so far are as they will be; the others are from the fast reading, with its
@@ -640,7 +646,7 @@ Every page is read from its picture, the way a person reads it, by
 ```
 📚 Found 1 PDF file(s)
 
-⏱️  ~3.8 h for 228 pages (it can be stopped with Ctrl+C: a draft of the whole book is made, and it goes on from the same page next time)
+ℹ️  It can be stopped with Ctrl+C: a draft of the whole book is made, and it goes on from the same page next time
 
 ⏳ Mila Fenwick - Quiet Rivers.pdf ...
    ⚡ fast recognition of 228 page(s)…
@@ -656,6 +662,9 @@ put back from the fast reading, a page read twice, the fast reading used instead
 the page took: Marker reads pages four at a time, so each gets its share of the batch, plus
 any second reading of its own. The same time is in `log.txt` and in `report.json`. The last
 line is live: it shows which pages Marker is reading and for how long.
+How long the whole run took is said at the end (`Done in 7 h 35 min 5 s: …`), and when it is
+stopped with Ctrl+C (`Stopped after …`): it depends too much on the computer and its graphics
+card to be guessed at the start.
 
 When the fast reading is used, the line says why: `accurate failed` (Marker stopped with an
 error), `accurate found nothing` (it read the page as blank), `accurate read too little` (less

@@ -185,11 +185,16 @@ class AskTest(unittest.TestCase):
 
 
 class BookMetaTest(unittest.TestCase):
-    def meta(self, answers, tty=True, **args):
+    def meta(self, answers, tty=True, saved=None, other_pdf=False, **args):
         from test_hybrid import make_pdf
-        ns = type("Args", (), {"title": None, "author": None, "yes": False, **args})()
+        import pdf2epub_parts.hybrid as hy
         with tempfile.TemporaryDirectory() as tmp:
+            ns = type("Args", (), {"title": None, "author": None, "yes": False, "out": Path(tmp), **args})()
             pdf = make_pdf(Path(tmp) / "Мила Фенвик - Тихие реки.pdf")
+            if saved:                                   # a reading of this book was stopped
+                work = hy.work_dir(pdf, Path(tmp))
+                work.mkdir(parents=True)
+                hy.save_meta(work, "another" if other_pdf else hy._sha256(pdf), *saved)
             asked = []
 
             def answer(prompt):
@@ -214,6 +219,16 @@ class BookMetaTest(unittest.TestCase):
         self.assertEqual(self.meta([], title="Т", author="А"), ("Т", "А", []))
         title, author, asked = self.meta([""], author="Ян Тук")
         self.assertEqual((title, author, len(asked)), ("Тихие реки", "Ян Тук", 1), "only what is not given")
+
+    def test_going_on_is_not_asked_again(self):
+        """A stopped book goes on with the title and author given at its start."""
+        self.assertEqual(self.meta([], saved=("Реки", "М. Фенвик")), ("Реки", "М. Фенвик", []))
+        self.assertEqual(self.meta([], saved=("Реки", "М. Фенвик"), title="Новое"), ("Новое", "М. Фенвик", []),
+                         "--title still changes it")
+
+    def test_another_pdf_under_the_same_name_is_asked(self):
+        title, author, asked = self.meta(["", ""], saved=("Реки", "М. Фенвик"), other_pdf=True)
+        self.assertEqual((title, author, len(asked)), ("Тихие реки", "Мила Фенвик", 2))
 
 
 class MainTest(unittest.TestCase):
