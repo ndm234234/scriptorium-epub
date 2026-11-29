@@ -10,6 +10,9 @@
 <meta name="theme-color" id="themeColor" content="#fdfcf8">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<!-- A book from the catalog (#book=…): "Opening…" from the first frame. The browser may draw the page
+     before the reader's script at its end has run, and that showed the file chooser for a moment. -->
+<script>if (/^#(.*&)?book=/.test(location.hash)) document.documentElement.classList.add("opening");</script>
 <!-- Offline EPUB reader: epub.js + JSZip are local files next to this page. -->
 <script src="jszip.min.js"></script>
 <script src="epub.min.js"></script>
@@ -144,6 +147,9 @@
                  border-radius: 12px; box-shadow: 0 6px 16px -6px var(--accent); }
   #start .pick:hover { filter: brightness(1.08); }
   #start code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+  #startOpening { display: none; }
+  .opening #startOpening { display: block; }
+  .opening #startTitle, .opening #startText, .opening #pickBtn, .opening #startHint { display: none; }
   /* Search panel (right side) */
   #search { position: absolute; z-index: 10; top: 0; right: 0; bottom: 0; width: min(380px, 92vw);
             background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
@@ -482,6 +488,7 @@
       nothing is uploaded anywhere, no internet needed.</p>
     <button class="pick" id="pickBtn">Choose EPUB file…</button>
     <p id="startHint"></p>
+    <p id="startOpening">Opening…</p>
   </div>
 </div>
 <footer>
@@ -634,6 +641,7 @@ if (src) {
 }
 
 async function openFromUrl(url) {
+  document.documentElement.classList.remove("opening");   // the start screen says it from here on
   const name = decodeURIComponent(url.split("/").pop());
   $("startTitle").textContent = name;
   $("startText").textContent = "Opening…";
