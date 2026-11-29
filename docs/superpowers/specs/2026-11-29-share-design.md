@@ -37,7 +37,7 @@ the other person's catalog, and they put it into their Favorites or a folder the
   is dropped.
 - **Sharing.** A tap: if `navigator.share` exists, it is called with
   `{title: <book title>, text: "<title> — <author line>", url: <link>}`; a cancelled share does
-  nothing. Otherwise the link (the text line, a space, the link) is copied with the clipboard and
+  nothing. Otherwise the link alone is copied (*changed by the owner after trying it: the link alone pastes straight into an address bar*) with the clipboard and
   a short "Link copied" note shows for about 2 s (the catalog's existing note/toast if it has
   one). Copy failing: the note says "Couldn't copy the link".
 - **The button.** In the card's actions row between Read and Save, the same size as Save, the

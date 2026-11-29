@@ -461,8 +461,8 @@ PAGE = r"""<!DOCTYPE html>
     .actions { gap: 2px; }
     .act:not(.go) { padding: 0 5px; }   /* Read and three icons fit a phone's half-width card */
   }
-  @media (max-width: 374px) {   /* the narrowest phones: Read is its book icon alone */
-    .act.go .lbl { display: none; }
+  @media (max-width: 374px) {   /* the narrowest phones: Read is its book icon alone (card and book page) */
+    .act.go .lbl, .dact .lbl { display: none; }
   }
   .err { color: var(--danger); font-size: 12px; }
 
@@ -491,6 +491,7 @@ PAGE = r"""<!DOCTYPE html>
   .dtitle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   .dbody .authors { font-size: 17px; white-space: normal; }
   .dbody .meta { margin-top: 6px; font-size: 13px; }
+  .dfav[aria-pressed=true] .ic { color: var(--fav); fill: var(--fav); stroke: var(--fav); }
   .dact .short { display: none; }
   @media (max-width: 640px) { .dact .short { display: inline; } }
   .dact { display: flex; gap: 10px; align-items: center; margin: 24px 0 0; flex-wrap: wrap; }
@@ -520,10 +521,12 @@ PAGE = r"""<!DOCTYPE html>
     .dact { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
             background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; z-index: 2; }
     .dact .btn.primary { flex: 1; justify-content: center; }
-    .dact .btn { padding: 0 18px; }
+    .dact .btn { padding: 0 11px; }   /* up to six: Read, Folders, the star, Share, offline, Save */
+    .dact { gap: 6px; }
     .dact .long { display: none; }
     .dtext { margin-top: 0; border-top: 0; padding-top: 0; }
     .dfolders { margin-bottom: 16px; }   /* the text follows at once here (the buttons are pinned below) */
+    body.detail-open .toast { bottom: calc(86px + env(safe-area-inset-bottom)); }   /* above the pinned buttons */
   }
 
   .note { max-width: 1400px; margin: 16px auto 0; padding: 12px 16px; border-radius: 12px; display: flex;
@@ -1026,13 +1029,13 @@ function hideDetail() { detail.hidden = true; detail.replaceChildren(); detail.s
 function openDetail(b, animate = true) {
   if (flight) endFlight(flight);   // e.g. a click on another book while one is still opening
   current = b;
-  const read = el("a", { class: "btn primary", href: readerUrl(b) }, icon("read"), "Read");
+  const read = el("a", { class: "btn primary", href: readerUrl(b), "aria-label": "Read" }, icon("read"), el("span", { class: "lbl" }, "Read"));
   const body = el("div", { class: "dbody" },
     el("h3", {}, el("button", { class: "dtitle", type: "button", title: "Copy the title", on: () => copyTitle(b.title) }, b.title)),
     authorLinks(b),
     el("div", { class: "meta" }, metaLine(b)), pageFolders(shelves(), b),
-    el("div", { class: "dact" }, read, folderButton(b), ...(offline ? [offline.bookButton(b), saveLink(b, { class: "btn", "aria-label": "Save the file" }, icon("download"))]
-                                           : [saveLink(b, { class: "btn" }, icon("download"), "Save")])),
+    el("div", { class: "dact" }, read, folderButton(b), FAV ? pageStar(b) : null, shareButton(b, "btn", "pageShare"), ...(offline ? [offline.bookButton(b), saveLink(b, { class: "btn", "aria-label": "Save the file" }, icon("download"))]
+                                           : [saveLink(b, { class: "btn", "aria-label": "Save" }, icon("download"), el("span", { class: "lbl" }, "Save"))])),
     b.description ? el("div", { class: "dtext" }, b.description)
                   : el("div", { class: "dtext none" }, "This book has no description."));
   const cover = el("a", { class: "dcover", href: readerUrl(b), title: "Read in the browser" }, coverArt(b));
@@ -1129,9 +1132,7 @@ function card(b) {
   const actions = el("div", { class: "actions" },
     el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")),
     FAV ? starButton(b) : null,
-    // a link is only useful to someone else on the library's public (https) address
-    location.protocol === "https:" ? el("button", { class: "act share", type: "button", "aria-label": "Share", title: "Share",
-      on: e => { e.preventDefault(); shareBook(b); } }, icon("share")) : null,
+    shareButton(b, "act share"),
     saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download")));
   return el("article", { class: "book" + (offline ? offline.marks(b) : ""), "data-key": b.href }, shelf,
     el("div", { class: "info" }, title, authorLinks(b),
@@ -1157,6 +1158,7 @@ function render(keep) {
     const old = detail.querySelector(".dfolders"), now = pageFolders(drawn.map, current);
     if (old) old.replaceWith(...(now ? [now] : []));
     else if (now) detail.querySelector(".dbody .meta").after(now);
+    if ($("pageStar")) markStar($("pageStar"), current);   // in place: the keyboard stays on it
   }
 }
 function renderList() {
@@ -1360,6 +1362,24 @@ addEventListener("hashchange", () => {
 const PICK_ERR = { empty: "Give the folder a name.", long: "At most 60 characters.", taken: "You already have a folder with that name." };
 const phone = matchMedia("(max-width: 640px)");
 let pickBook = null;
+// Share: on the card and on the book page; a link is only useful to someone else on the library's
+// public (https) address
+function shareButton(b, cls, id) {
+  return location.protocol === "https:" ? el("button", { ...(id ? { id } : {}), class: cls, type: "button", "aria-label": "Share", title: "Share",
+    on: e => { e.preventDefault(); shareBook(b); } }, icon("share"), ...(id ? [el("span", { class: "long" }, "Share")] : [])) : null;
+}
+// the book page's star, next to Folders: the same as the star on the card
+function pageStar(b) {
+  const s = el("button", { id: "pageStar", class: "btn dfav", type: "button",
+    on: () => saveShelves(Shelves.star(shelves(), b.id, !Shelves.has(shelves(), FAV, b.id), Date.now())) },
+    icon("star"), el("span", { class: "long" }, "Favorites"));
+  markStar(s, b);
+  return s;
+}
+function markStar(s, b) {
+  const on = Shelves.has(shelves(), FAV, b.id), label = on ? "Remove from Favorites" : "Add to Favorites";
+  s.setAttribute("aria-pressed", String(on)); s.setAttribute("aria-label", label); s.title = label;
+}
 function folderButton(b) {
   if (!Shelves) return null;   // shelves.js didn't load: no folders, the page works as before
   return el("button", { id: "folderBtn", class: "btn", type: "button", title: "Folders", "aria-label": "Folders",
@@ -1885,7 +1905,8 @@ async function shareBook(b) {
     try { await navigator.share({ title: b.title, text, url }); return; }
     catch (e) { if (e && e.name === "AbortError") return; }
   }
-  toast(await copyText(text + " " + url) ? "Link copied" : "Couldn't copy the link");
+  // on a computer the link alone: it goes straight into an address bar or a message
+  toast(await copyText(url) ? "Link copied" : "Couldn't copy the link");
 }
 
 let toastTimer = 0;

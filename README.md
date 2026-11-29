@@ -27,8 +27,10 @@ nothing to install, no cloud and no subscription, and the books never leave your
   bookmarks, folders and recently opened books on every device.
 - **Folders:** group books into folders and download a folder's books as one ZIP (from the library's
   server).
-- **Share:** a button on every book sends a link that opens that book's page in the library (on the
-  https address).
+- **Favorites:** a star under every cover and on the book's page puts the book in Favorites, a folder
+  that comes first.
+- **Share:** a button on every book and on its page sends a link that opens that book's page in the
+  library (on the https address; on a computer it copies the link).
 - **An app on the phone:** install the library like an app and keep books on the device to read
   offline.
 - **Only for your people:** devices that are not signed in see only the sign-in page, and the

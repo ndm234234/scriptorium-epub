@@ -680,7 +680,7 @@ const emptyText = d => d.eval("(e => e ? e.textContent.trim() : null)(document.q
   ok(await app.eval("document.getElementById('acctPop').hidden && document.getElementById('offPanel').hidden"),
      "the app: the Folders list closes the Account and Offline popovers");
   await back(app);
-  ok(await app.eval("document.querySelectorAll('#detail .dact > *').length") === 4, `the app: Read, Folders, offline, Save (${await app.eval("document.querySelectorAll('#detail .dact > *').length")})`);
+  ok(await app.eval("document.querySelectorAll('#detail .dact > *').length") === 5, `the app: Read, Folders, the star, offline, Save (${await app.eval("document.querySelectorAll('#detail .dact > *').length")})`);
   await back(app);
   await fits(app, "390 px, the app");
   app.close();

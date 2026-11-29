@@ -13,6 +13,8 @@
 //   4. Favorites open with books: its ⋯ has only Download as ZIP (title "Download")
 //   5. the book page's Folders sheet lists Favorites first, ticked for a starred book; unticking
 //      clears the star on the card
+//  5b. the book page has a star after Folders (the phone's bar still fits at 390 and 320 px): a tap
+//      stars the book (the page stays, its Favorites chip appears, the card's star follows), a second clears it
 //   6. a card's folder line never names Favorites; a folder named "favorites" is refused
 //   7. two phones, one account: a star on A shows on B; A unstars, B (offline) stars another book:
 //      after both sync, Favorites holds only B's book on both
@@ -185,6 +187,30 @@ ok((await rows(d))[0][1] === false, "unticked in the sheet");
 await back(d); await back(d);
 ok(await pressed(d, 1) === "false", "the card's star is clear after the untick");
 ok(JSON.stringify(await chips(d)) === JSON.stringify(["Favorites 1", "To read 0", "Unfiled 5", "All"]), `strip: Favorites 1 (book 3), To read 0 (${(await chips(d)).join(" | ")})`);
+
+// ======== 5b. the star on the book page
+const PSTAR = "document.getElementById('pageStar')";
+const pstar = d => d.eval(`(s => s && [s.getAttribute('aria-pressed'), s.getAttribute('aria-label'), s.title])(${PSTAR})`);
+await openBook(d, 1);
+ok(JSON.stringify(await pstar(d)) === JSON.stringify(["false", "Add to Favorites", "Add to Favorites"]), `book page: a clear star next to Folders (${await pstar(d)})`);
+ok(await d.eval(`${PSTAR}.previousElementSibling === document.getElementById('folderBtn')`), "book page: the star right after Folders");
+for (const width of [390, 320]) {   // the phone's bar of buttons still fits
+  await d.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+  ok(await d.eval("(r => r.scrollWidth <= r.clientWidth)(document.querySelector('#detail .dact'))"), `book page ${width} px: the buttons fit`);
+}
+await d.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+await tapAt(d, PSTAR, "the book page's star"); await sleep(300);
+ok((await pstar(d))[0] === "true" && (await pstar(d))[1] === "Remove from Favorites", "book page: a tap stars the book");
+ok(!(await d.eval("document.getElementById('detail').hidden")), "book page: still open");
+ok(await d.eval("!!document.querySelector('#detail .dfolders .ftag[data-folder=\"~fav\"]')"), "book page: the Favorites chip appears");
+await back(d);
+ok(await pressed(d, 1) === "true", "the card's star is pressed too");
+ok((await chips(d))[0] === "Favorites 2", `strip: Favorites 2 (${(await chips(d)).join(" | ")})`);
+await openBook(d, 1);
+await tapAt(d, PSTAR, "the book page's star"); await sleep(300);
+ok((await pstar(d))[0] === "false", "book page: a second tap clears it");
+await back(d);
+ok(await pressed(d, 1) === "false" && (await chips(d))[0] === "Favorites 1", "the card's star is clear again, Favorites 1");
 
 // ======== 6. the card's folder line, the name
 await d.eval(`(() => { const m = JSON.parse(localStorage.getItem("epubLibrary:shelves")); m.f1.books[books.find(b => b.file.endsWith(${JSON.stringify(book(3))})).id] = { time: 5 };

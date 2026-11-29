@@ -10,7 +10,7 @@
 //      #i-share, and a tap neither opens the book page nor changes the address
 //   3. a phone with navigator.share: it gets the exact title, text and link; a cancelled share does
 //      nothing (no toast, no copy)
-//   4. a computer: no share call, the clipboard holds "title — authors link", the toast says "Link copied"
+//   4. a computer: no share call, the clipboard holds the link alone, the toast says "Link copied"
 //   5. a computer where copying fails: the toast says "Couldn't copy the link"
 //   6. a link #book=<id> opens that book's page and leaves no mark in the address; Back closes the
 //      page; a reload does not open it again
@@ -99,6 +99,10 @@ P.touch = true;
 await catalog(P, HTTP);
 ok(await P.eval("document.querySelectorAll('#list .book').length") === 4, "http: 4 books");
 ok(await P.eval("document.querySelectorAll('#list .act.share').length") === 0, "http: no card has a Share button");
+await P.eval("document.querySelector('#list .book .cover').click(); 0");
+await P.waitFor("!document.getElementById('detail').hidden", 5000);
+ok(await P.eval("!document.getElementById('pageShare')"), "http: no Share on the book page");
+await P.eval("history.back(); 0"); await sleep(500);
 
 // ======== 2. https: the button
 await catalog(P, HTTPS);
@@ -137,8 +141,31 @@ await press(P);
 ok(await P.eval("__shared.length") === 1 && await P.eval("__clip.length") === 0 && await toastNow(P) === null, "a cancelled share: nothing copied, no toast");
 await P.eval(`window.__shared = []; Object.defineProperty(navigator, "share", { configurable: true, value: d => (__shared.push(d), Promise.reject(new Error("x"))) }); 0`);
 await press(P);
-ok(await P.eval("__shared.length") === 1 && JSON.stringify(await P.eval("__clip")) === JSON.stringify([`${b.title} — ${b.authors} ${H.origin}/index.html#book=${encodeURIComponent(b.id)}`])
+ok(await P.eval("__shared.length") === 1 && JSON.stringify(await P.eval("__clip")) === JSON.stringify([`${H.origin}/index.html#book=${encodeURIComponent(b.id)}`])
   && await toastNow(P) === "Link copied", `a share that failed (not cancelled): copied, "Link copied" (${await toastNow(P)})`);
+
+// ---- 3b. the book page's Share, after the star
+await P.eval("document.querySelector('#list .book .cover').click(); 0");
+await P.waitFor("!document.getElementById('detail').hidden", 5000); await sleep(500);
+ok(await P.eval("(s => !!s && s.previousElementSibling === document.getElementById('pageStar') && s.getAttribute('aria-label') === 'Share')(document.getElementById('pageShare'))"),
+  "book page: Share right after the star");
+// the installed app adds its offline button: six in all; a copy of Folders stands in for it
+await P.eval("(f => f.after(Object.assign(f.cloneNode(true), { id: 'fakeOffline' })))(document.getElementById('folderBtn')); 0");
+for (const width of [390, 320]) {   // the phone's bar of buttons still fits
+  await P.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+  const bar = await P.eval("(r => [r.scrollWidth, r.clientWidth, Math.round(r.lastElementChild.getBoundingClientRect().right), innerWidth, [...r.children].map(c => Math.round(c.getBoundingClientRect().width))])(document.querySelector('#detail .dact'))");
+  ok(bar[0] <= bar[1] && bar[2] <= bar[3], `book page ${width} px: six buttons fit (${JSON.stringify(bar)})`);
+}
+await P.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+await P.eval("document.getElementById('fakeOffline').remove(); 0");
+await P.eval(`window.__shared = []; Object.defineProperty(navigator, "share", { configurable: true, value: d => (__shared.push(d), Promise.resolve()) }); 0`);
+const ps = await spot(P, "document.getElementById('pageShare')");
+if (ps) await P.tap(...ps); await sleep(300);
+const sent2 = await P.eval("__shared");
+ok(sent2.length === 1 && sent2[0].url === `${H.origin}/index.html#book=${encodeURIComponent(b.id)}`, `book page: Share sends this book's link (${JSON.stringify(sent2.map(x => x.url))})`);
+await P.eval("toast('Link copied'); 0"); await sleep(200);
+ok(await P.eval("document.getElementById('toast').getBoundingClientRect().bottom <= document.querySelector('#detail .dact').getBoundingClientRect().top"), "book page: the toast shows above the pinned buttons");
+await P.shot("share-page.png");
 P.close();
 
 // ======== 4. a computer: copy
@@ -150,7 +177,7 @@ await stubClipboard(D, false);
 await D.eval(`Object.defineProperty(navigator, "share", { configurable: true, value: d => (__shared.push(d), Promise.resolve()) }); 0`);
 await press(D);
 ok(await D.eval("__shared.length") === 0, "a computer: navigator.share is not called");
-ok(JSON.stringify(await D.eval("__clip")) === JSON.stringify([`${bd.title} — ${bd.authors} ${H.origin}/index.html#book=${encodeURIComponent(bd.id)}`]), `the clipboard holds the title, authors and link (${JSON.stringify(await D.eval("__clip"))})`);
+ok(JSON.stringify(await D.eval("__clip")) === JSON.stringify([`${H.origin}/index.html#book=${encodeURIComponent(bd.id)}`]), `the clipboard holds the link alone (${JSON.stringify(await D.eval("__clip"))})`);
 ok(await toastNow(D) === "Link copied", `the toast says "Link copied" (${await toastNow(D)})`);
 
 // ======== 5. a computer: copy fails
