@@ -615,6 +615,10 @@ PAGE = r"""<!DOCTYPE html>
   #folderMenu [role=menu] { display: flex; flex-direction: column; gap: 2px; margin: -6px; }
   #folderMenu [role=menuitem] { min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; font: inherit; text-align: left;
                                 color: var(--text); background: none; cursor: pointer; }
+  #folderMenu [role=menuitem] { display: flex; align-items: center; gap: 8px; }
+  #folderMenu [role=menuitem]:disabled { color: var(--muted); cursor: default; }
+  #folderMenu [role=menuitem]:disabled:hover { background: none; }
+  #folderMenu [role=menuitem][hidden] { display: none; }
   #folderMenu [role=menuitem]:hover, #folderMenu [role=menuitem]:focus-visible { background: var(--surface-2); outline: none; }
   #folderMenu .danger { color: var(--danger); }
   #folderMenuAsk p { margin: 0 2px 12px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -749,6 +753,7 @@ PAGE = r"""<!DOCTYPE html>
 <div id="folderMenu" class="pop" hidden>
   <div id="folderMenuItems" role="menu" aria-label="Folder">
     <button type="button" role="menuitem" data-act="rename">Rename</button>
+    <button type="button" role="menuitem" data-act="zip"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Download as ZIP</button>
     <button type="button" role="menuitem" data-act="delete" class="danger">Delete folder</button>
   </div>
   <div id="folderMenuBox" class="fpnew" hidden>
@@ -1226,7 +1231,7 @@ function renderFolders(map) {
   const menuOn = id => String(!$("folderMenu").hidden && menuFor === id);
   // the open folder's chip carries its ⋯ (a button of its own beside it: buttons don't nest)
   const more = f => el("span", { class: "fopen" }, chip(f.id, ...chipLabel(map, f)),
-    el("button", { class: "chip fmore", type: "button", title: "Rename or delete", "aria-label": `Rename or delete "${f.name}"`,
+    el("button", { class: "chip fmore", type: "button", title: "Rename, download or delete", "aria-label": `Rename, download or delete "${f.name}"`,
       "aria-haspopup": "menu", "aria-controls": "folderMenu", "aria-expanded": menuOn(f.id),
       on: e => { e.stopPropagation(); menuOn(f.id) === "true" ? closeMenu() : openMenu(f.id); } }, "⋯"));
   // the folders, then ＋, Not in folders, then All books at the right end (the owner's choice); those
@@ -1400,7 +1405,12 @@ function openMenu(id) {
   $("folderMenu").hidden = false;
   const a = menuAnchor(); if (a) a.setAttribute("aria-expanded", "true");
   if (id === null) menuName("New folder", "", "Create");
-  else menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]"));
+  else {
+    const n = folderBooks(shelves(), { id }).length, zip = $("folderMenuItems").querySelector("[data-act=zip]");
+    zip.disabled = !n;
+    zip.title = n ? "" : "No books in this folder";
+    menuMode("menu", $("folderMenuItems").querySelector("[role=menuitem]"));
+  }
 }
 // focus: back to the button it came from (when it is still there)
 function closeMenu(focus = true) {
@@ -1419,6 +1429,15 @@ function placeMenu() {
   m.style.left = Math.max(16, Math.min(b.left, innerWidth - w - 16)) + "px";
   m.style.top = b.bottom + 8 + "px";
 }
+// Download as ZIP: the browser posts a form to the server (which answers with the archive as a download)
+function postZip(name, files) {
+  const form = el("form", { method: "post", action: new URL("__zip", location.href).href, hidden: "" });
+  for (const [k, v] of [["name", name], ...files.map(f => ["book", f])]) form.append(el("input", { type: "hidden", name: k, value: v }));
+  document.body.append(form);
+  form.submit();
+  form.remove();
+}
+if (!/^https?:$/.test(location.protocol)) $("folderMenuItems").querySelector("[data-act=zip]").hidden = true;   // a file needs a server
 const menuFolderName = () => (liveFolders(shelves()).find(f => f.id === menuFor) || {}).name;
 nameField($("folderMenuName"), $("folderMenuGo"), $("folderMenuErr"), name => {
   if (menuFor === null) {
@@ -1440,7 +1459,11 @@ $("folderMenu").addEventListener("click", e => {
   const act = e.target.closest("[data-act]"), id = menuFor;
   if (!act || id === null) return;
   if (act.dataset.act === "rename") menuName("Rename", menuFolderName() || "", "Save");
-  else if (act.dataset.act === "delete") {
+  else if (act.dataset.act === "zip") {
+    const name = menuFolderName(), files = folderBooks(shelves(), { id }).map(b => b.file);
+    closeMenu();
+    if (files.length) postZip(name, files);
+  } else if (act.dataset.act === "delete") {
     $("folderMenuQ").textContent = `Delete the folder "${menuFolderName()}"? The books stay in the library.`;
     menuMode("ask", $("folderMenuAsk").querySelector("[data-act=no]"));
   } else if (act.dataset.act === "no") closeMenu();
@@ -1458,7 +1481,8 @@ $("folderMenu").addEventListener("keydown", e => {
   if (e.key === "Escape") { e.preventDefault(); closeMenu(); return; }
   if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !$("folderMenuItems").hidden) {   // a menu: the arrows move
     e.preventDefault();
-    const items = [...$("folderMenuItems").querySelectorAll("[role=menuitem]")];
+    const items = [...$("folderMenuItems").querySelectorAll("[role=menuitem]:not([hidden]):not(:disabled)")];
+    if (!items.length) return;
     const i = items.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
     items[(i + items.length) % items.length].focus();
   }

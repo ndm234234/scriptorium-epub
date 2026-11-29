@@ -25,6 +25,8 @@ nothing to install, no cloud and no subscription, and the books never leave your
 
 - **Accounts and sync:** each reader signs in once per device and finds their reading place,
   bookmarks, folders and recently opened books on every device.
+- **Folders:** group books into folders and download a folder's books as one ZIP (from the library's
+  server).
 - **An app on the phone:** install the library like an app and keep books on the device to read
   offline.
 - **Only for your people:** devices that are not signed in see only the sign-in page, and the

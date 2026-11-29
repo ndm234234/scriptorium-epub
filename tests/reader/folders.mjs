@@ -30,6 +30,10 @@
 //      puts another in; both synced: the folder holds only the one A put in, on both
 //  15. A deletes the folder B has open: after B syncs, B shows All books, no error
 //  16. the book page's bottom bar on a phone fits (Read, Folders, offline, Save), in a tab and in the app
+// Part 4, download a folder's books as one ZIP (a library of its own, books named with # & % + and non-ASCII):
+//  17. the ⋯ menu: Rename, Download as ZIP, Delete folder (title "Rename, download or delete"); disabled in an
+//      empty folder; the item posts a form to /__zip (name, book per file) and closes the menu; the server's
+//      ZIP holds those books under their file names; opened as file:// the item is hidden
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -603,8 +607,8 @@ const emptyText = d => d.eval("(e => e ? e.textContent.trim() : null)(document.q
   ok(await p.eval("document.getElementById('acctPop').hidden"), "⋯: the Account popover closes");
   ok(await p.eval("(m => !!m && m.offsetParent !== null)(document.querySelector('#folderMenu [role=menu]'))"), "⋯: a menu");
   ok(await p.eval("document.getElementById('folderMenu').getAttribute('role')") === null, "⋯: the box itself is no dialog (the menu inside is named)");
-  ok(JSON.stringify(await p.eval("[...document.querySelectorAll('#folderMenu [role=menuitem]')].map(e => e.textContent.trim())")) === JSON.stringify(["Rename", "Delete folder"]),
-     "⋯: Rename, Delete folder");
+  ok(JSON.stringify(await p.eval("[...document.querySelectorAll('#folderMenu [role=menuitem]')].map(e => e.textContent.trim())")) === JSON.stringify(["Rename", "Download as ZIP", "Delete folder"]),
+     "⋯: Rename, Download as ZIP, Delete folder");
   ok(await p.eval("document.querySelector('#folders button.fmore').getAttribute('aria-expanded')") === "true", "⋯: aria-expanded");
   await p.shot("folders-menu.png");
   await tapItem(p, "Rename");
@@ -745,6 +749,77 @@ const emptyText = d => d.eval("(e => e ? e.textContent.trim() : null)(document.q
   ok(await B.eval("location.href") === CAT, "B: still the catalog");
   ok(errorsB === 0, `B: no error on the page (${errorsB})`);
   A.close(); B.close();
+}
+// ======== 17. download a folder's books as one ZIP
+{
+  const LIB2 = mkdtempSync(join(tmpdir(), "epub-folders-zip-"));
+  const SRC = epubs(join(ROOT, "Out"));
+  const ZNAMES = ["Jane Doe/Jane Doe - A #Quiet & 100% + Harbour \u00e9\u0436.epub", "Jane Doe/Jane Doe - Tea + Biscuits #2.epub", "Jane Doe/Jane Doe - Plain.epub"];
+  mkdirSync(join(LIB2, "Jane Doe"), { recursive: true });
+  ZNAMES.forEach((n, i) => copyFileSync(SRC[i], join(LIB2, n)));
+  const srv2 = spawn("python3", [join(ROOT, "launchers/library_sync.py"), "--serve", LIB2, "--port", "0"], { stdio: ["ignore", "pipe", "ignore"] });
+  process.on("exit", () => { try { srv2.kill("SIGKILL"); } catch {} try { rmSync(LIB2, { recursive: true, force: true }); } catch {} });
+  ok(spawnSync("python3", [join(ROOT, "make_server.py"), LIB2], { encoding: "utf8" }).status === 0, "zip: catalog built");
+  const port2 = await new Promise(res => {
+    let out = "";
+    srv2.stdout.on("data", x => { out += x; const m = /Library: http:\/\/127\.0\.0\.1:(\d+)\//.exec(out); if (m) res(+m[1]); });
+    srv2.on("exit", () => res(0));
+  });
+  const CAT2 = `http://127.0.0.1:${port2}/index.html`;
+  const z = await launch({ width: 390, height: 844, touch: true });
+  await z.goto(CAT2); await z.waitFor(LISTED, 20000);
+  const zid = await z.eval(`books.filter(b => ${JSON.stringify(ZNAMES)}.includes(b.file)).map(b => b.id)`);
+  ok(zid.length === 3, `zip: the 3 books are in the catalog (${zid.length})`);
+  const NAME = "Tom & Jerry #1 + 100%";
+  const [a, b] = await z.eval(`${JSON.stringify(ZNAMES.slice(0, 2))}.map(n => books.find(x => x.file === n).id)`);
+  await z.eval(`localStorage.setItem("epubLibrary:shelves", ${JSON.stringify(JSON.stringify({ f1: folder(NAME, [a, b]), f2: folder("Empty", []) }))})`);
+  await z.goto("about:blank"); await z.goto(CAT2); await z.waitFor(LISTED, 20000);
+  await tapChip(z, "f2");
+  await tapMore(z);
+  const zip = "document.querySelector('#folderMenu [data-act=zip]')";
+  ok(JSON.stringify(await z.eval("[...document.querySelectorAll('#folderMenu [role=menuitem]')].map(e => e.dataset.act)")) === JSON.stringify(["rename", "zip", "delete"]),
+     "zip: the menu items in order: rename, zip, delete");
+  ok(await z.eval(`${zip}.textContent.trim()`) === "Download as ZIP", "zip: the item reads Download as ZIP");
+  ok(await z.eval("document.querySelector('#folders button.fmore').title") === "Rename, download or delete", "zip: the ⋯ title");
+  ok(await z.eval("document.querySelector('#folders button.fmore').getAttribute('aria-label')") === 'Rename, download or delete "Empty"', "zip: the ⋯ label");
+  ok(await z.eval(`${zip}.disabled && ${zip}.title`) === "No books in this folder", "zip: an empty folder: disabled, with its title");
+  await z.eval("document.activeElement.blur()");
+  await z.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+  await z.eval("document.querySelector('#folderMenu [data-act=rename]').focus()");
+  await z.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+  ok(await z.eval("document.activeElement.dataset.act") === "delete", "zip: the arrow keys skip the disabled item");
+  await z.eval("document.querySelector('#folders button.fmore').click()");   // closes
+  await tapChip(z, "f1");
+  await tapMore(z);
+  ok(await z.eval(`!${zip}.disabled && ${zip}.title === ""`), "zip: a folder of 2 books: enabled");
+  // capture the form the item submits
+  await z.eval(`(() => { window.__sent = null;
+    HTMLFormElement.prototype.submit = function () { window.__sent = { method: this.method, action: this.action, inPage: this.isConnected,
+      fields: [...new FormData(this)].map(([k, v]) => [k, v]) }; }; })()`);
+  await tapItem(z, "Download as ZIP");
+  const sent = await z.eval("window.__sent");
+  ok(!!sent && sent.method === "post" && sent.action === new URL("__zip", CAT2).href, `zip: a POST form to /__zip (${sent && sent.method} ${sent && sent.action})`);
+  ok(!!sent && sent.fields[0][0] === "name" && sent.fields[0][1] === NAME
+     && JSON.stringify(sent.fields.slice(1)) === JSON.stringify(ZNAMES.slice(0, 2).map(n => ["book", n])),
+     `zip: name = the folder, book = the folder's files in order (${JSON.stringify(sent && sent.fields)})`);
+  ok(sent && sent.inPage === true, "zip: the form was in the page while submitted");
+  ok(await z.eval("document.getElementById('folderMenu').hidden"), "zip: the menu is closed");
+  ok(await z.eval("!document.querySelector('form[action$=\"__zip\"]')"), "zip: the form is removed afterwards");
+  // the server answers that very request with the ZIP of those books
+  const names = await z.eval(`(async f => {
+    await new Promise((ok, no) => { const s = document.createElement("script"); s.src = ".index/reader/jszip.min.js"; s.onload = ok; s.onerror = no; document.head.append(s); });
+    const r = await fetch("__zip", { method: "POST", body: new URLSearchParams(f) });
+    const zz = await JSZip.loadAsync(await r.arrayBuffer());
+    return JSON.stringify({ status: r.status, type: r.headers.get("content-type"), names: Object.keys(zz.files) });
+  })(${JSON.stringify(sent ? sent.fields : [])})`);
+  const got = JSON.parse(names);
+  ok(got.status === 200 && got.type === "application/zip", `zip: 200 application/zip (${got.status} ${got.type})`);
+  ok(JSON.stringify([...got.names].sort()) === JSON.stringify(ZNAMES.slice(0, 2).map(n => n.split("/").pop()).sort()), `zip: the entries are the books' file names (${got.names.join(" | ")})`);
+  // opened as a file: no server to ask
+  await z.goto("file://" + join(LIB2, "index.html"));
+  await z.waitFor("!!document.getElementById('folderMenuItems')", 10000);
+  ok(await z.eval(`${zip}.hidden`), "zip: opened as file://, the item is hidden");
+  z.close();
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);
