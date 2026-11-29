@@ -298,7 +298,8 @@
   .check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
   @media (hover: none) and (pointer: coarse) { .check { min-height: 46px; } }
   #fontPct { flex: 1.3; display: grid; place-items: center; font-size: 14px; font-weight: 600;
-             font-variant-numeric: tabular-nums; }
+             font-variant-numeric: tabular-nums; color: inherit; }
+  #fontPct:disabled { opacity: 1; cursor: default; }   /* at 100% already: the number stays as it is */
   @media (hover: none) and (pointer: coarse) { .seg button { height: 42px; } }
   .hidden { display: none !important; }
   /* Printing is for computers; phones print badly anyway */
@@ -376,6 +377,12 @@
   <a id="back" class="btn ib hidden" href="../../index.html" title="Back to catalog (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="wide">Catalog</span></a>
   <button id="tocBtn" class="ib" title="Contents (T)" disabled><svg class="ic" aria-hidden="true"><use href="#i-toc"/></svg><span class="wide">Contents</span></button>
   <div id="title"></div>
+  <button id="themeBtn" class="ib" title="Theme: Auto (as the system)" aria-label="Theme: Auto (as the system)"><svg class="ic ticon" viewBox="0 0 24 24" aria-hidden="true">
+      <g class="ti" data-t="auto"><circle cx="12" cy="12" r="9"/><path d="M8.6 16.3 12 7.7l3.4 8.6M9.9 13.2h4.2"/></g>
+      <g class="ti" data-t="light"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
+      <g class="ti" data-t="sepia"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
+      <g class="ti" data-t="dark"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/></g>
+    </svg></button>
   <button id="typoBtn" class="ib" title="Text: size, font, layout" aria-label="Text settings" aria-expanded="false" disabled><span class="aa">Aa</span></button>
   <span class="sep"></span>
   <button id="markBtn" class="ib" title="Bookmark this page (M)" aria-label="Bookmark this page" disabled><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
@@ -383,12 +390,6 @@
   <button id="searchBtn" class="ib" title="Search in the book (Ctrl+F)" aria-label="Search" disabled><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
   <span class="sep"></span>
   <button id="printBtn" class="ib" title="Print the open pages (Ctrl+P)" aria-label="Print" disabled><svg class="ic" aria-hidden="true"><use href="#i-print"/></svg></button>
-  <button id="themeBtn" class="ib" title="Theme: Auto (as the system)" aria-label="Theme: Auto (as the system)"><svg class="ic ticon" viewBox="0 0 24 24" aria-hidden="true">
-      <g class="ti" data-t="auto"><circle cx="12" cy="12" r="9"/><path d="M8.6 16.3 12 7.7l3.4 8.6M9.9 13.2h4.2"/></g>
-      <g class="ti" data-t="light"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
-      <g class="ti" data-t="sepia"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></g>
-      <g class="ti" data-t="dark"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/></g>
-    </svg></button>
   <button id="acctBtn" class="ib hidden" title="Account: reading places and bookmarks on all your devices" aria-label="Account" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg></button>
   <button id="openBtn" class="ib" title="Open another EPUB file" aria-label="Open file"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg></button>
 </header>
@@ -427,7 +428,7 @@
     <div data-pane="size" role="tabpanel">
       <div class="seg">
         <button id="smaller" title="Smaller text (−)" aria-label="Smaller text" disabled><span class="aa s">A</span></button>
-        <span id="fontPct">100%</span>
+        <button id="fontPct" title="Back to 100%" aria-label="Text size; back to 100%">100%</button>
         <button id="bigger" title="Bigger text (+)" aria-label="Bigger text" disabled><span class="aa l">A</span></button>
       </div></div>
     <div data-pane="font" role="tabpanel">
@@ -2321,6 +2322,7 @@ function showTypo() {
   $("boldStarts").checked = boldPref;
   $("smaller").disabled = !rendition || prefs.font <= 60;
   $("bigger").disabled = !rendition || prefs.font >= 200;
+  $("fontPct").disabled = !rendition || prefs.font === 100;
   for (const [seg, key] of [["faceSeg", "face"], ["layoutSeg", "layout"]])
     for (const b of $(seg).children) b.classList.toggle("on", b.dataset.v === prefs[key]);
 }
@@ -2372,6 +2374,7 @@ $("next").onclick = () => scrollMode ? scrollText(1) : rendition.next();
 $("tocBtn").onclick = () => toggleToc();
 $("smaller").onclick = () => setFont(-10);
 $("bigger").onclick = () => setFont(10);
+$("fontPct").onclick = () => setFont(100 - prefs.font);       // the number: back to 100%
 $("themeBtn").onclick = () => {
   prefs.theme = AppTheme.next(prefs.theme);
   savePrefs();

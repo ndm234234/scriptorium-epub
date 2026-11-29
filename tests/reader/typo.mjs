@@ -40,6 +40,18 @@ for (const [W, H, phone] of [[390, 844, true], [360, 640, true], [1280, 800, fal
   await p.eval("document.getElementById('typoBtn').click()"); await sleep(400);
   ok(await p.eval(VISIBLE) === "font", "opens on the last tab");
   await p.eval("document.querySelector('#typo [data-tab=size]').click()"); await sleep(100);
+  // the number between the A buttons: back to 100% in one press
+  const pct = () => p.eval("document.getElementById('fontPct').textContent");
+  ok(await p.eval("document.getElementById('fontPct').disabled"), "at 100% the number does nothing");
+  await p.eval("document.getElementById('bigger').click()"); await sleep(300);
+  await p.eval("document.getElementById('bigger').click()"); await sleep(300);
+  ok(await pct() === "120%", "two steps bigger: " + await pct());
+  await p.eval("document.getElementById('fontPct').click()"); await sleep(300);
+  ok(await pct() === "100%" && await p.eval("JSON.parse(localStorage.getItem('epubReader:prefs')).font") === 100,
+     "the number: back to 100% (" + await pct() + ")");
+  // the theme button stands first, left of Aa
+  const x = id => p.eval(`document.getElementById('${id}').getBoundingClientRect().left`);
+  ok(await x("themeBtn") < await x("typoBtn"), "the theme button left of Aa");
   p.close();
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
