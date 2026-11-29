@@ -1289,6 +1289,16 @@ def tab_completer(suggestion: str):
 
 
 def ask(prompt: str, default: str) -> str:
+    """The answer, or the suggestion on Enter; never empty: asked again until something is typed."""
+    default = " ".join(default.split())
+    while True:
+        answer = _ask_once(prompt, default)
+        if answer:
+            return answer
+        print(f"   ⚠️  {prompt.strip()} can't be empty: type it")
+
+
+def _ask_once(prompt: str, default: str) -> str:
     try:
         import readline             # not on Windows: there Tab does nothing, Enter still keeps the suggestion
     except ImportError:
@@ -1300,9 +1310,10 @@ def ask(prompt: str, default: str) -> str:
         readline.parse_and_bind("bind ^I rl_complete" if "libedit" in (readline.__doc__ or "")
                                 else "tab: complete")
     try:
-        answer = input(f"   {prompt} [{default or '—'}]: ").strip()
+        answer = " ".join(input(f"   {prompt} [{default or '—'}]: ").split())
     except EOFError:
-        return default
+        print()
+        raise RuntimeError(f"no {prompt.strip().lower()}: the input ended") from None
     finally:
         if readline is not None:
             readline.set_completer(old[0])
@@ -1333,6 +1344,13 @@ def book_meta(pdf: Path, args) -> tuple[str, str, int]:
             title = ask("Title ", title)
         if args.author is None:
             author = ask("Author", author)
+    title, author = " ".join(title.split()), " ".join(author.split())
+    for name, value in (("Title", title), ("Author", author)):
+        if not value:
+            if args.yes or not sys.stdin.isatty():
+                raise RuntimeError(f"no {name.lower()} found: give it with --{name.lower()} \"...\"")
+            value = ask(name, "")          # a book stopped earlier without one
+            title, author = (value, author) if name == "Title" else (title, value)
     try:
         pages = int(info.get("Pages", "0"))
     except ValueError:
@@ -1449,6 +1467,10 @@ def main() -> int:
         ap.error("--pages must be 1 or more")
     if args.pages and args.page:
         ap.error("use either --pages or --page")
+    for name in ("title", "author"):
+        value = getattr(args, name)
+        if value is not None and not value.strip():
+            ap.error(f"--{name} can't be empty")
     try:
         args.only = page_list(args.page) if args.page else set(range(1, args.pages + 1)) if args.pages else None
     except ValueError as e:

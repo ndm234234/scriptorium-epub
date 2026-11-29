@@ -185,12 +185,12 @@ class AskTest(unittest.TestCase):
 
 
 class BookMetaTest(unittest.TestCase):
-    def meta(self, answers, tty=True, saved=None, other_pdf=False, **args):
+    def meta(self, answers, tty=True, saved=None, other_pdf=False, name="Мила Фенвик - Тихие реки.pdf", **args):
         from test_hybrid import make_pdf
         import pdf2epub_parts.hybrid as hy
         with tempfile.TemporaryDirectory() as tmp:
             ns = type("Args", (), {"title": None, "author": None, "yes": False, "out": Path(tmp), **args})()
-            pdf = make_pdf(Path(tmp) / "Мила Фенвик - Тихие реки.pdf")
+            pdf = make_pdf(Path(tmp) / name)
             if saved:                                   # a reading of this book was stopped
                 work = hy.work_dir(pdf, Path(tmp))
                 work.mkdir(parents=True)
@@ -226,6 +226,29 @@ class BookMetaTest(unittest.TestCase):
         self.assertEqual(self.meta([], saved=("Реки", "М. Фенвик"), title="Новое"), ("Новое", "М. Фенвик", []),
                          "--title still changes it")
 
+    def test_never_empty(self):
+        """Enter on an empty suggestion, or only spaces: asked again until something is typed."""
+        title, author, asked = self.meta(["", "", "   ", "  Ян   Тук "], name="Тихие реки.pdf")
+        self.assertEqual((title, author), ("Тихие реки", "Ян Тук"))
+        self.assertEqual(len(asked), 4, "the author asked three times")
+
+    def test_no_author_and_nobody_to_ask(self):
+        with self.assertRaisesRegex(RuntimeError, "--author"):
+            self.meta([], yes=True, name="Тихие реки.pdf")
+        with self.assertRaisesRegex(RuntimeError, "--author"):
+            self.meta([], tty=False, name="Тихие реки.pdf")
+
+    def test_stopped_without_an_author_asks_for_it(self):
+        title, author, asked = self.meta(["Мила Фенвик"], saved=("Реки", ""))
+        self.assertEqual((title, author, len(asked)), ("Реки", "Мила Фенвик", 1))
+
+    def test_empty_on_the_command_line(self):
+        for arg in (["--title", " "], ["--author", ""]):
+            with mock.patch.object(sys, "argv", ["pdf2epub.py", "x.pdf", *arg]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                pdf2epub.main()
+            self.assertIn("can't be empty", err.getvalue())
+
     def test_another_pdf_under_the_same_name_is_asked(self):
         title, author, asked = self.meta(["", ""], saved=("Реки", "М. Фенвик"), other_pdf=True)
         self.assertEqual((title, author, len(asked)), ("Тихие реки", "Мила Фенвик", 2))
@@ -239,7 +262,7 @@ class MainTest(unittest.TestCase):
             out_dir = Path(tmp) / "In"
             stdout = io.StringIO()
             with mock.patch("pdf2epub_parts.engine.ensure_engine", return_value=None), \
-                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes"]), \
+                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes", "--author", "Jane Doe"]), \
                     contextlib.redirect_stdout(stdout):
                 code = pdf2epub.main()
             self.assertEqual(code, 0, stdout.getvalue())
@@ -257,7 +280,7 @@ class MainTest(unittest.TestCase):
             stdout = io.StringIO()
             for _ in range(2):          # a trial is always made again
                 with mock.patch("pdf2epub_parts.engine.ensure_engine", return_value=None), \
-                        mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes",
+                        mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes", "--author", "Jane Doe",
                                                         "--pages", "2"]), \
                         contextlib.redirect_stdout(stdout):
                     code = pdf2epub.main()
@@ -277,7 +300,7 @@ class MainTest(unittest.TestCase):
             out_dir = Path(tmp) / "In"
             stdout = io.StringIO()
             with mock.patch("pdf2epub_parts.engine.ensure_engine", return_value=None), \
-                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes",
+                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(out_dir), "--yes", "--author", "Jane Doe",
                                                     "--page", "2-3"]), \
                     contextlib.redirect_stdout(stdout):
                 code = pdf2epub.main()
@@ -302,7 +325,7 @@ class MainTest(unittest.TestCase):
             stdout = io.StringIO()
             with mock.patch("pdf2epub_parts.engine.ensure_engine", return_value=None), \
                     mock.patch.object(pdf2epub, "convert", side_effect=KeyboardInterrupt), \
-                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(Path(tmp) / "In"), "--yes"]), \
+                    mock.patch.object(sys, "argv", ["pdf2epub.py", str(pdf), "--out", str(Path(tmp) / "In"), "--yes", "--author", "Jane Doe"]), \
                     contextlib.redirect_stdout(stdout):
                 code = pdf2epub.main()
             self.assertEqual(code, 130)

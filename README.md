@@ -742,7 +742,9 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
   (2–4 capitalised words, initials count) stands as a line of its own on the first pages, as
   on a title page. What is found is only a suggestion: the script always asks for the title
   and author (Enter keeps the suggestion, Tab puts it in to change it); `--title`/`--author`
-  set them, `--yes` skips the question.
+  set them, `--yes` skips the question. Neither may be empty: an empty answer (or only spaces)
+  is asked again, an empty `--title`/`--author` is an error, and with `--yes` (or no terminal) a
+  book whose author is not found is not converted until `--author` gives it.
 - **Language** is guessed from the text (Russian, Ukrainian or English); `--lang` sets it.
 - PDF files are only read. A book already in `In/` is skipped unless `--force`;
   a new book is written to a temporary file and checked (every page is valid, every
