@@ -235,7 +235,8 @@ EPUB files are only read. Keep `.index/` next to `index.html` when moving the ca
   stays deleted). Names are up to 60 characters and two folders can't share a name (whatever the
   case). With an account (below) your folders are the same on all your devices; without one they
   stay on the device.
-- **Open file** opens any EPUB from disk in the reader.
+- **Open file** shows the file dialog at once and opens the EPUB chosen in the reader (the file
+  goes over in the browser's own storage; nothing is uploaded).
 - The catalog returns to where you were: after reading it shows the same place in the shelf, and
   after the browser or app is restarted on a book's page it opens that page again. This is kept
   on the device only, it is not synced.
@@ -777,6 +778,8 @@ FULL=1 tests/reader/run.sh "Jane Doe/Jane Doe - A Quiet Harbour.epub"   # every 
   a chapter's last page;
 - `openfile.mjs` — the catalog's "Open file" opens the reader with its "Catalog" button, which
   stays after a file is chosen and leads back;
+- `openfile-catalog.mjs` — the catalog's "Open file" shows the file dialog itself, and the file
+  chosen opens without the reader's start screen; a reload then shows the start screen;
 - `bold-unit.mjs`, `bold.mjs` — *Bold word starts*: which letters get bold, every address the
   same with it as without it (made and resolved), the switch on this device only, the place and
   bookmarks kept across switching; `nav.mjs` and `scroll.mjs` run again with it on (`BOLD=1`);

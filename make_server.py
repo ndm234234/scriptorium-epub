@@ -715,6 +715,7 @@ PAGE = r"""<!DOCTYPE html>
       title="Books kept on this device"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg><span>Offline</span><b id="offLabel" class="count"></b></button>
     <a id="openFile" class="chip" href="__READER__#from=catalog" title="Open any EPUB file in the reader">
       <svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span>Open file</span></a>
+    <input id="openFileInput" type="file" accept=".epub,application/epub+zip" hidden>
   </div>
 </div>
 <nav id="folders" class="folders" aria-label="Folders" hidden></nav>
@@ -1781,6 +1782,36 @@ function toast(text) {
 }
 
 if (location.protocol === "file:") $("fileNote").hidden = false;
+// "Open file": the file dialog at once, not the reader's start screen with a second "Choose file".
+// The file goes to the reader through this browser's storage (reader.html#from=catalog&file=handoff);
+// where that fails, the link opens the reader as before.
+if (window.indexedDB) {
+  $("openFile").addEventListener("click", e => {
+    e.preventDefault();
+    $("openFileInput").value = "";
+    $("openFileInput").click();
+  });
+  $("openFileInput").addEventListener("change", async () => {
+    const file = $("openFileInput").files[0];
+    if (!file) return;
+    const link = $("openFile").href;
+    try {
+      const data = await file.arrayBuffer();
+      const db = await new Promise((ok, no) => {
+        const r = indexedDB.open("epubHandoff", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("file");
+        r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+      });
+      await new Promise((ok, no) => {
+        const tx = db.transaction("file", "readwrite");
+        tx.objectStore("file").put({ name: file.name, data }, "file");
+        tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error);
+      });
+      db.close();
+      location.href = link + "&file=handoff";
+    } catch { location.href = link; }
+  });
+}
 $("q").addEventListener("input", () => { render(); savePlace(); });
 $("sort").addEventListener("change", () => { save(); render(); });
 $("group").addEventListener("click", e => {
