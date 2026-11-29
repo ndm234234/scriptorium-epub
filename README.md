@@ -720,6 +720,14 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
   so the reader's table of contents looks like the printed one and leads to the right place.
   The printed contents pages become a list of clickable links with page numbers; chapters
   are split at its top-level entries; sections it lists are shown as headings.
+- **Index** at the end of the book ("Index", "Предметный указатель", "Алфавитный указатель"):
+  printed in two or three columns, with sub-entries indented or after a mark (◊, –). Recognition
+  reads it as tables, headings and lists in a muddled order, so it is put together from where the
+  PDF's text layer has each line instead: the columns one after the other, every entry with its
+  depth, a line that goes on joined to its entry, the big letters between them. On a scanned
+  page the words of an entry are taken from the recognition when they match the layer's (same
+  page numbers, nearly the same letters), as its letters are better. A scan without a text
+  layer keeps the recognised index as it is.
 - **Headings** are also found by their larger font, or as short bold lines standing on their own.
   Without printed contents, the biggest headings start new chapters and the table of
   contents is made of them. A book without any headings is cut into parts of 20 pages.

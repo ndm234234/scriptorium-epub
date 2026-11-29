@@ -23,6 +23,7 @@ from pdf2epub_parts.engine import Engine, MarkerError, latex_to_mathml, run_mark
 from pdf2epub_parts.markup import (fix_drop_cap, join_pages, link_endnotes, merge_heading_runs, page_blocks,
                                    place_footnotes, text_of, _toc_rows,
                                    running_head_offset, strip_running_heads, take_footnotes, tocs_from_blocks)
+from pdf2epub_parts.index import build_index, find_index
 from pdf2epub_parts.merge import merge_page, needs_retry
 
 ACC_BATCH = 4          # pages per accurate run (the model is loaded once per run)
@@ -569,8 +570,6 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
         if not pages:
             raise RuntimeError(f"the book has only {total} page(s)")
 
-    def scanned(p) -> bool:
-        return any(w >= base.FULL_PAGE * p.width and h >= base.FULL_PAGE * p.height for w, h in pictures.get(p.number, []))
 
     numbers = [p.number for p in pages]            # 1-based; Marker counts from 0
     fast_file = lambda n: work / "fast" / f"page-{n:04d}.html"
@@ -702,7 +701,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                 else:
                     failing = []
                 page = pages[numbers.index(n)]
-                digital = bool(page.lines) and not scanned(page)
+                digital = _digital(page, pictures)
                 retried, info = False, {}
                 if acc_html and acc_html.strip():
                     result = merge_page(acc_html, fast_html, layer[n], digital)
@@ -805,6 +804,12 @@ def _draft(out: Path, title: str, numbers: list[int], done, log, assemble) -> Pa
         return None
 
 
+def _digital(page, pictures: dict) -> bool:
+    """Text made by the computer, not a scan with a recognised layer under it (a picture of the page)."""
+    return bool(page.lines) and not any(w >= base.FULL_PAGE * page.width and h >= base.FULL_PAGE * page.height
+                                        for w, h in pictures.get(page.number, []))
+
+
 def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, offset, report, report_path,
               merged_file, work, html_of, log, mathml, done):
     with tempfile.TemporaryDirectory(prefix="pdf2epub-") as tmp_name:
@@ -814,6 +819,10 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
         skip_first = cover is not None and first_page_is_cover(html_of(1), big)
         blocks: list[Block] = []
         by_number = {p.number: p for p in pages}
+        # the index at the end: put together from where its lines stand, words from the recognition
+        found = find_index(pages, body)
+        index = build_index(found, pages, {n: html_of(n) for n in found},
+                            {n: not _digital(by_number[n], pictures) for n in found}) if found else {}
         for n in numbers:
             if skip_first and n == 1:
                 if "1" in report["pages"] and report["pages"]["1"].get("reason") != "cover":
@@ -841,6 +850,9 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
                     _write(merged_file(n), _seal(page_html))
                     _write(report_path, json.dumps(report, ensure_ascii=False, indent=1))
                     log(f"page {n}: title page kept as a picture")
+            if n in index:
+                blocks += index[n]
+                continue
             here = page_blocks(strip_running_heads(page_html, n, offset), n)
             if any(b.kind == "table" for b in here) and n in by_number:
                 fast = work / "fast" / f"page-{n:04d}.html"

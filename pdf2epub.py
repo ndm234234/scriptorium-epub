@@ -664,7 +664,7 @@ def anchor_tocs(blocks: list, tocs: list[Toc], offset: int) -> None:
 
 @dataclass
 class Block:
-    kind: str           # p | h | img | page | toc | list | table | note (a footnote) | endnote
+    kind: str           # p | h | img | page | toc | list | table | note (a footnote) | endnote | ix (index)
     html: str = ""
     text: str = ""
     level: int = 0
@@ -773,11 +773,20 @@ def build_blocks(pages: list[Page], body: float, skip_page: int | None, tocs: li
     fallback = (statistics.median(e[0] for e in known), statistics.median(e[1] for e in known)) if known \
         else (0, max((p.width for p in pages), default=600))
 
+    from pdf2epub_parts.index import build_index, find_index       # (it uses this module)
+    found = find_index(pages, body)
+    index = build_index(found, pages, {}, {}) if found else {}
+
     pb = ParagraphBuilder()
     for page in pages:
         if page.number == skip_page:
             continue
         pb.blocks.append(Block("page", level=page.number, page=page.number))
+        if page.number in index:
+            # the index: entries put together from the columns, not paragraphs
+            pb.flush()
+            pb.blocks += index[page.number]
+            continue
         if page.as_picture:
             pb.flush()
             pb.blocks.append(Block("img", src=page.as_picture, text=f"page {page.number}", level=1, page=page.number))
@@ -922,6 +931,13 @@ aside.note { font-size: 0.85em; margin: 0.4em 0 0.6em; }
 aside.note p { text-indent: 0; }
 div.endnote p { text-indent: 0; font-size: 0.9em; margin: 0.3em 0; }
 a[href^="#fn"], aside.note a { text-decoration: none; }
+p.ix0, p.ix1, p.ix2, p.ix3 { text-indent: -1.2em; text-align: left; margin: 0;
+    -webkit-hyphens: manual; hyphens: manual; adobe-hyphenate: none; }
+p.ix0 { padding-left: 1.2em; }
+p.ix1 { padding-left: 2.4em; }
+p.ix2 { padding-left: 3.6em; }
+p.ix3 { padding-left: 4.8em; }
+p.ixl { text-indent: 0; font-weight: bold; margin: 0.9em 0 0.3em; page-break-after: avoid; }
 """
 
 
@@ -972,7 +988,7 @@ def split_chapters(blocks: list[Block], book_title: str, main: "Toc | None" = No
         for c in chapters:
             pages = [b.level for b in c.blocks if b.kind == "page"]
             c.title = f"{pages[0]}–{pages[-1]}" if pages and pages[0] != pages[-1] else str(pages[0] if pages else "")
-    chapters = [c for c in chapters if any(b.kind in ("p", "h", "img") for b in c.blocks)]
+    chapters = [c for c in chapters if any(b.kind in ("p", "h", "img", "ix") for b in c.blocks)]
     for n, c in enumerate(chapters, 1):
         c.file = f"text{n:03d}.xhtml"
     return chapters
@@ -1048,6 +1064,9 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
                 parts.append(f'<div class="{cls}"{id_attr}><img src="{images[b.src]}" alt="{esc(b.text)}"/></div>')
             elif b.kind == "toc":
                 parts.append(contents_list(tocs[b.level], id_attr))
+            elif b.kind == "ix":           # the index: an entry (level = its depth) or a letter (-1)
+                cls = "ixl" if b.level < 0 else f"ix{min(b.level, 3)}"
+                parts.append(f'<p{id_attr} class="{cls}">{b.html}</p>')
             elif b.kind == "list":
                 parts.append(f'<ul class="list"{id_attr}>' + "".join(f"<li>{i}</li>" for i in b.items) + "</ul>")
             elif b.kind == "table":
