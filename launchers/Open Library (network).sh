@@ -235,6 +235,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             bye(plain_ip(self.client_address[0]), self.headers.get("User-Agent"))
             self.send_response(204)
             self.end_headers()
+        elif self.path.split("?")[0] == "/__zip":
+            library_sync.handle_zip(self, ROOT)
         else:
             self.send_error(405)
 

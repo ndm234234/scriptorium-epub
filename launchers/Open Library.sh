@@ -45,6 +45,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/__sync/"):
             library_sync.respond(self, store)
+        elif self.path.split("?")[0] == "/__zip":
+            library_sync.handle_zip(self, ROOT)
         else:
             self.send_error(405)
 

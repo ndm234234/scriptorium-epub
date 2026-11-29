@@ -160,3 +160,30 @@ def test_file_names():
     d = ls.zip_disposition("Ünder.zip")
     assert d == "attachment; filename=\"_nder.zip\"; filename*=UTF-8''%C3%9Cnder.zip"
     d.encode("ascii")
+
+
+def test_dev_server_answers_zip(tmp_path):
+    import http.client
+    import re
+    import subprocess
+    book(tmp_path, "a.epub", b"abc" * 1000)
+    proc = subprocess.Popen([sys.executable, str(Path(ls.__file__)), "--serve", str(tmp_path), "--port", "0"],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(re.search(r"127\.0\.0\.1:(\d+)/", proc.stdout.readline()).group(1))
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("POST", "/__zip", body="name=Holiday&book=a.epub",
+                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+        r = c.getresponse()
+        body = r.read()
+        assert r.status == 200
+        assert r.getheader("Content-Type") == "application/zip"
+        assert int(r.getheader("Content-Length")) == len(body)
+        assert r.getheader("Content-Disposition").startswith('attachment; filename="Holiday.zip"')
+        assert r.getheader("Cache-Control") == "no-store"
+        z = zipfile.ZipFile(io.BytesIO(body))
+        assert z.read("a.epub") == b"abc" * 1000
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()

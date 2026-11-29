@@ -50,6 +50,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.parse
 import zlib
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -723,6 +724,58 @@ def zip_disposition(file_name):
     return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, quote(file_name, safe=""))
 
 
+def _zip_page(handler, status, message):
+    """An HTML error page for the ZIP route."""
+    import html
+    out = ('<!doctype html><meta charset=utf-8><title>Library</title><p>%s</p>'
+           '<p><a href="./">Back to the library</a></p>' % html.escape(message)).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Content-Length", str(len(out)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(out)
+
+
+def handle_zip(handler, root):
+    """Answer a `POST /__zip` (form fields `name` and `book`, one per book) with a stored ZIP, completely."""
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        length = -1
+    if length < 0:
+        return _zip_page(handler, 400, "This request can't be answered.")
+    if length > BODY_LIMIT:
+        handler.close_connection = True   # the unread body would corrupt a kept-alive connection
+        return _zip_page(handler, 413, "This folder is too large for one ZIP (4 GB at most). Split it into smaller folders.")
+    body = handler.rfile.read(length) if length else b""
+    try:
+        fields = urllib.parse.parse_qsl(body.decode("utf-8", "strict"), keep_blank_values=True, errors="strict")
+    except ValueError:
+        return _zip_page(handler, 400, "This request can't be answered.")
+    name = next((v for k, v in fields if k == "name"), "")
+    files = [v for k, v in fields if k == "book"]
+    if not ZIP_SLOTS.acquire(blocking=False):
+        return _zip_page(handler, 503, "The library is sending other ZIP files right now. Try again in a minute.")
+    try:
+        try:
+            plan = zip_plan(root, files)
+        except ZipRefused as e:
+            return _zip_page(handler, e.status, e.message)
+        try:
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/zip")
+            handler.send_header("Content-Length", str(plan["size"]))
+            handler.send_header("Content-Disposition", zip_disposition(zip_file_name(name)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            write_zip(plan, handler.wfile)
+        except (ZipBroken, OSError):   # includes BrokenPipeError, ConnectionResetError, ConnectionAbortedError
+            handler.close_connection = True
+    finally:
+        ZIP_SLOTS.release()
+
+
 def _answer_cookie(path, status, out, headers):
     """The libsess cookie a sync answer sets (sign-in, registration, session) or clears (sign-out)."""
     token = None
@@ -853,7 +906,9 @@ def serve(root, port, gated=False):
                 super().do_HEAD()
 
         def do_POST(self):
-            if not self._sync():
+            if self.path.split("?")[0] == "/__zip":
+                handle_zip(self, root)
+            elif not self._sync():
                 self.send_error(405)
 
         do_PUT = do_DELETE = do_POST
