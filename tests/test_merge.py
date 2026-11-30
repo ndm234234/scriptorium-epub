@@ -171,6 +171,16 @@ class SpliceTest(unittest.TestCase):
         r = merge_page(page, page, "", digital=False)
         self.assertEqual(r.extra_run, 0)
 
+    def test_model_tokens_are_a_loop(self):
+        page = "<p>Обычный текст страницы об уходе за садом и о работе в теплице и на грядках.</p>"
+        junk = "<p>&lt;|im_end|&gt; &lt;|im_start|&gt;|im_end|&gt;&lt;|87|&gt;&lt;|965|&gt;&lt;|1000|&gt;</p>"
+        r = merge_page(page + junk + page, page, "", digital=False)
+        self.assertTrue(r.looped)
+        self.assertTrue(needs_retry(r))
+        r = merge_page("<p>Отношение a &lt;| b и |b| &lt; 1 встречается в формулах.</p>",
+                       "<p>Отношение a &lt;| b и |b| &lt; 1 встречается в формулах.</p>", "", digital=False)
+        self.assertFalse(r.looped)
+
     def test_junk_not_spliced(self):
         acc = "<p>Хороший садовник должен быть в саду и наслаждаться им.</p>"
         fast = "<p>Хороший садовник должен быть в саду и наслаждаться им.</p><p>Ш8Ш</p>"

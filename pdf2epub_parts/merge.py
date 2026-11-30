@@ -22,6 +22,8 @@ WHOLE_PAGE_FAST = 0.5      # below this the fast page is used instead
 LAYER_MISSING_RUN = 8      # text only the PDF layer has is put back from this length
 EXTRA_RUN = 20             # this many words in a row that no witness has: recognise again
 ELSEWHERE = 0.6            # a "missing" piece whose word triples are this much on the page has only moved
+# the model's own tokens (<|im_end|>, <|87|>) in its text: it ran on past the page, a loop
+MODEL_TOKEN = re.compile(r"<\|(?:im_\w*|\d+)\|?>|\|im_(?:start|end)\|>")
 
 
 # ---------------------------------------------------------------- a tiny HTML tree
@@ -455,6 +457,8 @@ def merge_page(acc_html: str, fast_html: str, layer_text: str, digital: bool) ->
         s, e = max(_runs(len(acc), seen), key=lambda r: r[1] - r[0])
         grams = _grams(acc_words[s:e])
         looped = len(set(grams)) < 0.5 * len(grams)
+    if MODEL_TOKEN.search(html.unescape(acc_html)):
+        looped = True
 
     source = "spliced" if inserted or partial else "accurate"
     return MergeResult(serialize(acc_root), source, len(edits), inserted + partial, cov, max_run, extra, looped)
@@ -462,4 +466,4 @@ def merge_page(acc_html: str, fast_html: str, layer_text: str, digital: bool) ->
 
 def needs_retry(result: MergeResult) -> bool:
     return result.source != "fast" and (result.coverage < RETRY_COVERAGE or result.max_missing_run >= RETRY_MISSING_RUN
-                                        or result.extra_run >= EXTRA_RUN)
+                                        or result.extra_run >= EXTRA_RUN or result.looped)
