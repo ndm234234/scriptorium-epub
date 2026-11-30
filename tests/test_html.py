@@ -52,6 +52,11 @@ class PageBlocksTest(unittest.TestCase):
 
 
 class ImageTest(unittest.TestCase):
+    def test_the_models_words_about_a_picture_left_out(self):
+        blocks = page_blocks('<h2><b>Для заметок</b></h2><img alt="Illustration: lined paper."/>'
+                             '<p class="img-desc">A set of parallel horizontal lines.</p><p>Своё.</p>', page=9)
+        self.assertEqual([(b.kind, b.text) for b in blocks], [("h", "Для заметок"), ("p", "Своё.")])
+
     def test_single_quoted_src(self):
         blocks = page_blocks("<p>Рис. 7.1</p><p><img src='/w/images/fast-_page_7_Diagram_1.jpeg' alt=''/></p>", page=8)
         self.assertEqual([(b.kind, b.src) for b in blocks if b.kind == "img"],

@@ -69,6 +69,9 @@ def _images(node) -> list[str]:
     return found
 
 
+IMG_DESC = re.compile(r"""\sclass=(['"])[^'"]*\bimg-desc\b""")
+
+
 def page_blocks(page_html: str, page: int) -> list[Block]:
     blocks: list[Block] = []
 
@@ -85,6 +88,8 @@ def page_blocks(page_html: str, page: int) -> list[Block]:
             tag = child.tag
             if re.fullmatch(r"h[1-6]", tag):
                 add_text("h", inline(child), min(int(tag[1]), 3))
+            elif tag == "p" and IMG_DESC.search(child.start):
+                continue                          # the model's own words about a picture, not the book's
             elif tag in ("p", "blockquote", "figcaption", "caption"):
                 for src in _images(child):
                     blocks.append(Block("img", src=src, page=page))
