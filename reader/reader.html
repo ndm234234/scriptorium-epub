@@ -874,7 +874,7 @@ async function remakeRendition() {
 // ------------------------------------------------------------ positions across the book
 
 // The slider and all % need positions for the WHOLE book. epub.js fills them in gradually
-// (a big book takes a minute or more), so until generate() finishes they must not be used:
+// (a big book takes several seconds), so until generate() finishes they must not be used:
 // a half-filled list gives wrong % and sends the slider to wrong places.
 // Finished positions are cached, so the next opening of the book is instant.
 const LOC_CHARS = 1600;
@@ -954,6 +954,10 @@ function prepareLocations(b, id) {
     if (b !== book || locationsReady) return clearInterval(timer);
     showNavLoading(true, locationsProgress(b));
   }, 500);
+  // epub.js waits 100 ms after every section by default: for a book of 200 sections that is
+  // 20 s of waiting. Without the wait the same positions come out about 6 times faster, and
+  // the page still gets a turn between sections.
+  b.locations.pause = 0;
   b.locations.generate(LOC_CHARS).then(() => {
     clearInterval(timer);
     if (b !== book) return;
