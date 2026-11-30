@@ -1,0 +1,157 @@
+"""Tests for epub_diff.py: what changed between two versions of a book, and on which PDF page."""
+
+import contextlib
+import io
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import epub_diff as d  # noqa: E402
+
+P1 = "Ранней весной садовник осматривает каждое дерево и решает, какие ветви мешают кроне."
+P2 = "Срезы замазывают садовым варом, чтобы рана затянулась быстрее и не загнила к лету."
+P3 = ("Летом яблони поливают реже, но обильнее, а приствольный круг укрывают скошенной травой, "
+      "чтобы влага не уходила из почвы слишком быстро в жаркие дни.")
+JUNK = "&lt;|im_end|&gt; &lt;|im_start|&gt;|im_end|&gt;&lt;|87|&gt;&lt;|965|&gt;"
+
+
+def png(w: int, h: int) -> bytes:
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    raw = b"".join(b"\x00" + b"\xff" * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def epub(folder: Path, name: str, body: str, title="Сад круглый год", picture: bytes | None = None) -> Path:
+    path = folder / name
+    page = ("<?xml version='1.0' encoding='utf-8'?><html xmlns='http://www.w3.org/1999/xhtml'><head><title>t</title>"
+            f"</head><body>{body}</body></html>")
+    opf = ("<?xml version='1.0' encoding='utf-8'?><package xmlns='http://www.idpf.org/2007/opf' version='3.0'>"
+           "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>"
+           f"<dc:title>{title}</dc:title><dc:creator>Иван Яблоков</dc:creator><dc:language>ru</dc:language>"
+           "</metadata><manifest><item id='t1' href='text001.xhtml' media-type='application/xhtml+xml'/>"
+           "<item id='i1' href='images/img0001.png' media-type='image/png'/></manifest>"
+           "<spine><itemref idref='t1'/></spine></package>")
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        zf.writestr("META-INF/container.xml",
+                    "<?xml version='1.0'?><container xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+                    "version='1.0'><rootfiles><rootfile full-path='OEBPS/content.opf' "
+                    "media-type='application/oebps-package+xml'/></rootfiles></container>")
+        zf.writestr("OEBPS/content.opf", opf)
+        zf.writestr("OEBPS/text001.xhtml", page)
+        if picture:
+            zf.writestr("OEBPS/images/img0001.png", picture)
+    return path
+
+
+class DiffTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def diff(self, old_body, new_body, finder=None, **kw):
+        old = d.read_book(epub(self.dir, "old.epub", old_body, **kw.get("old", {})))
+        new = d.read_book(epub(self.dir, "new.epub", new_body, **kw.get("new", {})))
+        return d.compare(old, new, finder)
+
+    def kinds(self, changes):
+        return sorted(c.kind for c in changes)
+
+    def test_same_book(self):
+        body = f"<h2>Обрезка</h2><p>{P1}</p><p>{P2}</p>"
+        self.assertEqual(self.diff(body, body), [])
+
+    def test_garbage_gone(self):
+        changes = self.diff(f"<p>{P1}</p><p>{JUNK}</p><p>{P2}</p>", f"<p>{P1}</p><p>{P2}</p>")
+        self.assertEqual(self.kinds(changes), ["garbage"])
+        self.assertIn("im_end", changes[0].old)
+
+    def test_loop_repeat(self):
+        changes = self.diff(f"<p>{P3}</p><p>{P2}</p>", f"<p>{P3}</p><p>{P3}</p><p>{P2}</p>")
+        self.assertEqual(self.kinds(changes), ["repeat"])
+
+    def test_missing_and_added_text(self):
+        self.assertEqual(self.kinds(self.diff(f"<p>{P1}</p><p>{P3}</p>", f"<p>{P1}</p>")), ["missing"])
+        self.assertEqual(self.kinds(self.diff(f"<p>{P1}</p>", f"<p>{P1}</p><p>{P3}</p>")), ["added"])
+
+    def test_word_read_differently(self):
+        changes = self.diff(f"<p>{P1}</p>", f"<p>{P1.replace('садовник', 'садавник')}</p>")
+        self.assertEqual(self.kinds(changes), ["text"])
+        self.assertIn("⟦садовник⟧", changes[0].old)
+        self.assertIn("⟦садавник⟧", changes[0].new)
+
+    def test_formula(self):
+        math = "<math><mover><mi>ω</mi><mo>{}</mo></mover></math>"
+        changes = self.diff(f"<p>Вектор {math.format('¯')} весов.</p>", f"<p>Вектор {math.format('→')} весов.</p>")
+        self.assertEqual(self.kinds(changes), ["formula"])
+
+    def test_bullets_and_headings_are_markup(self):
+        changes = self.diff(f"<h2>Обрезка яблонь</h2><p>◆ {P1}</p>", f"<p>Обрезка яблонь</p><p>• {P1}</p>")
+        self.assertEqual(self.kinds(changes), ["markup", "markup"])
+
+    def test_numbers_split(self):
+        self.assertEqual(self.kinds(self.diff("<p>теплица 378398</p>", "<p>теплица 378, 398</p>")), ["markup"])
+
+    def test_picture_cut_differently(self):
+        changes = self.diff(f"<p>{P1}</p><img src='images/img0001.png'/>", f"<p>{P1}</p><img src='images/img0001.png'/>",
+                            old={"picture": png(40, 30)}, new={"picture": png(41, 30)})
+        self.assertEqual(self.kinds(changes), ["picture"])
+        self.assertIn("40×30", changes[0].old)
+        self.assertIn("cut 1–3 px", changes[0].old)
+
+    def test_metadata(self):
+        changes = self.diff(f"<p>{P1}</p>", f"<p>{P1}</p>", new={"title": "sad kruglyi god"})
+        self.assertEqual(self.kinds(changes), ["meta"])
+
+    def test_same_change_folded(self):
+        old = "".join(f"<p>Шаг {i}: \\Prob яблока.</p>" for i in range(5))
+        new = "".join(f"<p>Шаг {i}: Prob яблока.</p>" for i in range(5))
+        changes = self.diff(old, new)
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0].times, 5)
+
+    def test_page_found(self):
+        pages = [f"Оглавление\n{P1}", f"{P2}\nЕщё немного текста про сад", P3]
+        changes = self.diff(f"<p>{P1}</p><p>{P2}</p><p>{P3}</p>",
+                            f"<p>{P1}</p><p>{P2.replace('варом', 'вором')}</p><p>{P3}</p>", d.PageFinder(pages))
+        self.assertEqual(changes[0].page, "2")
+
+    def test_page_where_one_ends_and_the_next_begins(self):
+        pages = [f"Оглавление\n{P1}", P3]
+        changes = self.diff(f"<p>{P1}</p><p>{JUNK}</p><p>{P3}</p>", f"<p>{P1}</p><p>{P3}</p>", d.PageFinder(pages))
+        self.assertEqual(changes[0].page, "1–2")
+
+    def test_page_words_broken_at_the_line_end(self):
+        finder = d.PageFinder(["что-то другое", "садовник осматри-\nвает каждое дерево"])
+        self.assertEqual(finder.find(["садовник", "осматривает", "каждое", "дерево"]), 2)
+
+    def test_health(self):
+        book = d.read_book(epub(self.dir, "b.epub", f"<p>{P3}</p><p>{JUNK}</p><p>{P3}</p><h2>Сад</h2><h2>Сад</h2>"))
+        h = d.health(book)
+        self.assertEqual((h["garbage"], h["repeats"]), (1, 1))
+
+    def test_command_line(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}</p><p>{JUNK}</p>")
+        new = epub(self.dir, "new.epub", f"<p>{P1}</p>")
+        report = self.dir / "report.html"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(d.main([str(old), str(new), "--html", str(report)]), 0)
+        text = out.getvalue()
+        self.assertIn("Recognition garbage (model tokens)", text)
+        self.assertIn("no PDF", text)
+        self.assertIn("<mark>", report.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

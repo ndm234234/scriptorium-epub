@@ -54,6 +54,12 @@ See [Open Library launchers](#open-library-launchers) for the details.
   `epub_rename.py`: real paragraphs instead of printed lines, headings and table of contents,
   lists, tables, pictures, the first page as the cover. Reads every page with a free offline
   recognition engine (installed by the script on first run), or just the PDF text layer in quick mode.
+- **`epub_diff.py`** — compares two versions of a book (say, yesterday's and today's
+  `pdf2epub.py` result) and lists what changed, sorted by kind — recognition garbage and loops,
+  text missing or added, words read differently, formulas, pictures, punctuation, metadata — each
+  with the PDF page it is on, so it can be checked by eye:
+  `python3 epub_diff.py old.epub new.epub [--html report.html] [--all]`. The PDF is found in
+  `Pdf/` by the book's file name (or given with `--pdf`).
 
 No dependencies besides Python (`pdf2epub.py` also needs the free
 [Poppler](https://poppler.freedesktop.org/) tools). [Pillow](https://pypi.org/project/pillow/) is optional
