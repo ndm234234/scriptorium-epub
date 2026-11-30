@@ -417,6 +417,17 @@ def _short(seconds: float) -> str:
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
+def page_span(pages: list[int]) -> str:
+    """5–8, or 164–165, 443–444 when the pages are not in a row."""
+    runs: list[list[int]] = []
+    for n in pages:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ", ".join(f"{a}–{b}" if a != b else f"{a}" for a, b in runs)
+
+
 def page_note(source: str, info: dict, retried: bool) -> str:
     """What the check did on a page, for its progress line."""
     if source == "empty":
@@ -607,7 +618,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
     def recognise(mode: str, wanted: list[int], keep) -> None:
         """keep(page number, html) for every page recognised; a failing run is tried again in
         halves, so one bad page costs a few runs, and a page that fails alone is left out."""
-        span = f"{wanted[0]}–{wanted[-1]}" if len(wanted) > 1 else f"{wanted[0]}"
+        span = page_span(wanted)
         label = f"⚡ fast reading of pages {span}" if mode == "fast" else f"🔍 reading pages {span}"
         try:
             with _reading(status, label):

@@ -728,6 +728,14 @@ class RightAlignedTest(unittest.TestCase):
         self.assertEqual(b.align, "")
 
 
+class PageSpanTest(unittest.TestCase):
+    def test_spans(self):
+        self.assertEqual(hy.page_span([7]), "7")
+        self.assertEqual(hy.page_span([5, 6, 7, 8]), "5–8")
+        self.assertEqual(hy.page_span([164, 165, 443, 444]), "164–165, 443–444")
+        self.assertEqual(hy.page_span([3, 9, 10, 11, 20]), "3, 9–11, 20")
+
+
 class PageNoteTest(unittest.TestCase):
     def test_notes(self):
         self.assertEqual(hy.page_note("accurate", {"fixed_words": 0, "inserted_blocks": 0, "coverage": 1.0}, False), "ok")
