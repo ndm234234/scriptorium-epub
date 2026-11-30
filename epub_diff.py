@@ -137,6 +137,7 @@ class _Page(HTMLParser):
         self.tag = "p"
         self.buf: list[tuple[str, bool]] = []
         self.heading = book.blocks[-1].heading if book.blocks else ""
+        self.ruled: int | None = None      # inside pdf2epub's lines to write on: how many so far
 
     def flush(self):
         text = "".join(s for s, _ in self.buf)
@@ -155,7 +156,13 @@ class _Page(HTMLParser):
         self.buf = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "math":
+        if self.ruled is not None:
+            self.ruled += tag == "p"
+            return
+        if tag == "div" and dict(attrs).get("class") == "lines" and self.depth == 0:
+            self.flush()
+            self.ruled = 0
+        elif tag == "math":
             self.math += 1
             self.buf.append((" ", False))
         elif tag in MATH_SKIP:
@@ -182,6 +189,12 @@ class _Page(HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
+        if self.ruled is not None:
+            if tag == "div":                # shown as text, so that a change in them is seen
+                self.tag, self.buf = "p", [(f"[{self.ruled} lines to write on]", False)]
+                self.ruled = None
+                self.flush()
+            return
         if tag == "math":
             self.math = max(0, self.math - 1)
             self.buf.append((" ", False))
@@ -193,7 +206,7 @@ class _Page(HTMLParser):
                 self.flush()
 
     def handle_data(self, data):
-        if not self.skip:
+        if not self.skip and self.ruled is None:
             self.buf.append((data, self.math > 0))
 
     def close(self):

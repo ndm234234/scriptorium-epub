@@ -25,7 +25,7 @@ from pdf2epub_parts.markup import (fix_drop_cap, join_pages, link_endnotes, merg
                                    running_head_offset, strip_running_heads, take_footnotes, tocs_from_blocks)
 from pdf2epub_parts.index import build_index, find_index
 from pdf2epub_parts.merge import merge_page, needs_retry
-from pdf2epub_parts import vectors
+from pdf2epub_parts import ruled, vectors
 
 ACC_BATCH = 4          # pages per accurate run (the model is loaded once per run)
 FAIL_LIMIT = 8         # accurate failing on this many pages in a row: something is broken, stop the book
@@ -334,6 +334,23 @@ def drawn_tables(blocks: list[Block], fast_blocks: list[Block], page, pdf: Path,
                    for b in out if id(b) not in inside]
             log(f"page {page.number}: a drawn table kept as a picture")
     return out
+
+
+def writing_lines(here: list[Block], page, pdf: Path, tmp: Path, cache: dict, log: Callable[[str], None]) -> list[Block]:
+    """The page's blocks with the lines to write on it has (a page for notes, room for an answer).
+
+    cache: {page number as text: what ruled.find gave}, kept in the work folder."""
+    key = str(page.number)
+    if key not in cache:
+        cache[key] = ruled.find(pdf, page.number, tmp)
+    found = cache[key]
+    if not found:
+        return here
+    lines = [l for l in page.lines if l.kind in ("text", "heading") and _words(l.text)]
+    texts = [i for i, b in enumerate(here) if b.kind in ("p", "h", "list", "table")]
+    owners = {texts[k]: own for k, own in _owners(lines, [here[i] for i in texts]).items()}
+    log(f"page {page.number}: {sum(n for _, _, n in found)} lines to write on kept")
+    return ruled.place(here, found, owners, page.height, page.number)
 
 
 def align_right(blocks: list[Block], pages: list, body: float) -> None:
@@ -843,6 +860,12 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
         blocks: list[Block] = []
         by_number = {p.number: p for p in pages}
         # the index at the end: put together from where its lines stand, words from the recognition
+        ruled_file = work / "ruled.json"
+        try:
+            ruled_cache = json.loads(ruled_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            ruled_cache = {}
+        ruled_known = len(ruled_cache)
         found = find_index(pages, body)
         index = build_index(found, pages, {n: html_of(n) for n in found},
                             {n: not _digital(by_number[n], pictures) for n in found}) if found else {}
@@ -882,7 +905,11 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
                 fast_here = page_blocks(strip_running_heads(_unseal(fast.read_text(encoding="utf-8")), n, offset), n) \
                     if fast.is_file() else []
                 here = drawn_tables(here, fast_here, by_number[n], pdf, work / "images", log)
+            if n in by_number:
+                here = writing_lines(here, by_number[n], pdf, tmp, ruled_cache, log)
             blocks += here
+        if len(ruled_cache) != ruled_known:
+            _write(ruled_file, json.dumps(ruled_cache))
         align_right(blocks, pages, body)
         blocks, notes = take_footnotes(blocks)
         blocks = join_pages(blocks)

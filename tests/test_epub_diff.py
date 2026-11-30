@@ -84,6 +84,13 @@ class DiffTest(unittest.TestCase):
         self.assertEqual(self.kinds(self.diff(f"<p>{P1}</p><p>{P3}</p>", f"<p>{P1}</p>")), ["missing"])
         self.assertEqual(self.kinds(self.diff(f"<p>{P1}</p>", f"<p>{P1}</p><p>{P3}</p>")), ["added"])
 
+    def test_lines_to_write_on_are_seen(self):
+        lines = '<div class="lines">' + "<p>&#160;</p>" * 4 + "</div>"
+        changes = self.diff(f"<h2>Для заметок</h2><p>{P1}</p>", f"<h2>Для заметок</h2>{lines}<p>{P1}</p>")
+        self.assertEqual(len(changes), 1)
+        self.assertIn("[4 lines to write on]", changes[0].new)
+        self.assertEqual(self.diff(lines, lines), [])
+
     def test_word_read_differently(self):
         changes = self.diff(f"<p>{P1}</p>", f"<p>{P1.replace('садовник', 'садавник')}</p>")
         self.assertEqual(self.kinds(changes), ["text"])

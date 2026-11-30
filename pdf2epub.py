@@ -664,7 +664,7 @@ def anchor_tocs(blocks: list, tocs: list[Toc], offset: int) -> None:
 
 @dataclass
 class Block:
-    kind: str           # p | h | img | page | toc | list | table | note (a footnote) | endnote | ix (index)
+    kind: str           # p | h | img | page | toc | list | table | note (a footnote) | endnote | ix (index) | lines
     html: str = ""
     text: str = ""
     level: int = 0
@@ -927,6 +927,8 @@ ul.list { list-style: none; padding-left: 1.2em; margin: 0.5em 0; }
 ul.list li { margin: 0.2em 0; text-indent: -1.2em; padding-left: 1.2em; }
 table { border-collapse: collapse; margin: 1em auto; }
 td { border: 1px solid #999; padding: 0.2em 0.4em; vertical-align: top; }
+div.lines { margin: 0.6em 0; }
+div.lines p { text-indent: 0; border-bottom: 1px solid #888; line-height: 2.2em; }
 aside.note { font-size: 0.85em; margin: 0.4em 0 0.6em; }
 aside.note p { text-indent: 0; }
 div.endnote p { text-indent: 0; font-size: 0.9em; margin: 0.3em 0; }
@@ -988,7 +990,7 @@ def split_chapters(blocks: list[Block], book_title: str, main: "Toc | None" = No
         for c in chapters:
             pages = [b.level for b in c.blocks if b.kind == "page"]
             c.title = f"{pages[0]}–{pages[-1]}" if pages and pages[0] != pages[-1] else str(pages[0] if pages else "")
-    chapters = [c for c in chapters if any(b.kind in ("p", "h", "img", "ix") for b in c.blocks)]
+    chapters = [c for c in chapters if any(b.kind in ("p", "h", "img", "ix", "lines") for b in c.blocks)]
     for n, c in enumerate(chapters, 1):
         c.file = f"text{n:03d}.xhtml"
     return chapters
@@ -1069,6 +1071,8 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
                 parts.append(f'<p{id_attr} class="{cls}">{b.html}</p>')
             elif b.kind == "list":
                 parts.append(f'<ul class="list"{id_attr}>' + "".join(f"<li>{i}</li>" for i in b.items) + "</ul>")
+            elif b.kind == "lines":       # lines to write on: as many as the page has (level)
+                parts.append(f'<div class="lines"{id_attr}>' + '<p>&#160;</p>' * b.level + "</div>")
             elif b.kind == "table":
                 rows = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in b.rows)
                 parts.append(f"<table{id_attr}>{rows}</table>")

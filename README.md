@@ -733,6 +733,12 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
   counts as a drawing when the two passes read it differently, when most of its cells are
   empty, or when a picture or a figure caption ("Fig. 3", "Рис. 3") is next to it. Figure
   captions stay text, and printed contents stay contents.
+- **Lines to write on** (recognition mode): a page "for notes", room for an answer in a
+  workbook. They are drawn, not printed text, so the recognition drops them; they are found
+  on the page's picture (three or more thin lines of one length at even steps with nothing
+  between them, so a table or crossed-out text doesn't count) and come back as as many empty
+  lines at their place on the page. The log names the page; `epub_diff.py` shows them as
+  "[N lines to write on]".
 - **Table of contents** is taken from the book's own printed contents, when it has one:
   the entries, their nesting (from the indent) and page numbers. Each entry is found in the
   text (printed page numbers are matched to PDF pages by the numbers in headers/footers),
