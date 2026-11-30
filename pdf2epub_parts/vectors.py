@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 MARKS_SCRIPT = Path(__file__).resolve().parent / "vector_marks.py"
@@ -30,20 +31,46 @@ FAILED = "<!-- pdf2epub vectors failed: {} -->"
 FAILED_RE = re.compile(r"<!-- pdf2epub vectors failed: (.*?) -->", re.S)
 
 
-def accents(html_text: str) -> dict[str, list[tuple[int, int, str, bool]]]:
-    """For every block id: the accents in its formulas, in order, as (start, end, name, single).
+@dataclass
+class Accent:
+    start: int          # where the command is in the HTML
+    end: int
+    name: str           # bar, tilde, vec, ...
+    single: bool        # over one symbol (only those are changed)
+    symbol: str         # what it is over: \\omega, x
+    script: bool        # in a subscript or superscript (min_{\\bar\\omega}): small, may not be seen
 
-    single: over one symbol (only those are changed). An accent belongs to the innermost
-    element with a block id around it."""
+
+def in_script(latex: str) -> bool:
+    """The end of latex is inside a subscript or a superscript."""
+    groups: list[bool] = []
+    last = ""
+    for ch in latex:
+        if ch == "{":
+            groups.append(last in "_^")
+        elif ch == "}":
+            if groups:
+                groups.pop()
+        if not ch.isspace():
+            last = ch
+    return any(groups) or last in ("_", "^")
+
+
+def accents(html_text: str) -> dict[str, list[Accent]]:
+    """For every block id: the accents in its formulas, in order. An accent belongs to the
+    innermost element with a block id around it."""
     found: dict[str, list] = {}
     stack: list[tuple[str, str | None]] = []
-    pos, math = 0, 0
+    pos, math, math_start = 0, 0, 0
     for m in TAG.finditer(html_text):
         if math:
             owner = next((b for _, b in reversed(stack) if b), None)
             for a in ACCENT.finditer(html_text, pos, m.start()):
                 if owner:
-                    found.setdefault(owner, []).append((a.start(), a.end(), a.group(1), a.group(2) is not None))
+                    symbol = re.sub(r"[{}\s]", "", a.group(2) or "")
+                    found.setdefault(owner, []).append(Accent(
+                        a.start(), a.end(), a.group(1), a.group(2) is not None, symbol,
+                        in_script(html_text[math_start:a.start()])))
         pos = m.end()
         closing, tag, attrs, selfclosing = m.group(1), m.group(2).lower(), m.group(3), m.group(4)
         if closing:
@@ -58,6 +85,7 @@ def accents(html_text: str) -> dict[str, list[tuple[int, int, str, bool]]]:
             stack.append((tag, bid.group(2) if bid else None))
             if tag == "math":
                 math += 1
+                math_start = m.end()
     return found
 
 
@@ -84,24 +112,43 @@ def job_for(found: dict, where: dict, sizes: dict, pdf: Path) -> dict:
     pages: dict[str, dict] = {}
     for bid, acc in found.items():
         key = _key(bid)
-        if not key or key not in where or not any(name in TO_ARROW and single for _, _, name, single in acc):
-            continue
+        if not key or key not in where or "/Page/" in bid or not any(a.name in TO_ARROW and a.single for a in acc):
+            continue                 # the whole page as the place: says nothing about where a mark is
         page = pages.setdefault(str(key[0]), {"size": list(sizes[key[0]]), "blocks": []})
         page["blocks"].append({"id": bid, "bbox": where[key]})
     return {"pdf": str(pdf), "dpi": DPI, "pages": pages}
 
 
+def pairs_of(acc: list[Accent], kinds: list[str]) -> list[tuple[Accent, str]] | None:
+    """Each accent with what the scan shows for it, or None when that can't be told.
+
+    The marks come in the order of the accents when there are as many. When the scan has
+    exactly the accents outside subscripts and superscripts (a mark in min_{\\bar\\omega} is
+    too small to be seen), those are paired, and one in a script takes what the same symbol
+    is everywhere else in the block, if that is an arrow every time."""
+    if len(kinds) == len(acc):
+        return list(zip(acc, kinds))
+    main = [a for a in acc if not a.script]
+    if len(main) == len(acc) or len(kinds) != len(main):
+        return None
+    pairs = list(zip(main, kinds))
+    seen: dict[str, set] = {}
+    for a, k in pairs:
+        seen.setdefault(a.symbol, set()).add(k)
+    pairs += [(a, "arrow") for a in acc if a.script and seen.get(a.symbol) == {"arrow"}]
+    return pairs
+
+
 def apply(html_text: str, found: dict, seen: dict) -> tuple[str, dict[str, int]]:
-    """\\bar or \\tilde -> \\vec where the scan shows an arrow, in blocks whose counts agree.
-    Returns the HTML and the number of changes per block id."""
+    """\\bar or \\tilde -> \\vec where the scan shows an arrow, in blocks whose marks can be
+    told apart. Returns the HTML and the number of changes per block id."""
     edits, made = [], {}
     for bid, acc in found.items():
         kinds = seen.get(bid)
-        if kinds is None or len(kinds) != len(acc):
-            continue
-        for (start, end, name, single), k in zip(acc, kinds):
-            if k == "arrow" and name in TO_ARROW and single:
-                edits.append((start, start + 1 + len(name), "\\vec"))
+        pairs = pairs_of(acc, kinds) if kinds is not None else None
+        for a, k in pairs or []:
+            if k == "arrow" and a.name in TO_ARROW and a.single:
+                edits.append((a.start, a.start + 1 + len(a.name), "\\vec"))
                 made[bid] = made.get(bid, 0) + 1
     for start, end, text in sorted(edits, reverse=True):
         html_text = html_text[:start] + text + html_text[end:]

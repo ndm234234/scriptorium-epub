@@ -73,14 +73,24 @@ def kind(m):
         if abs(ends[0] - ends[1]) >= 1.5 or max(c for _, c in cols) - min(c for _, c in cols) >= 2:
             return "tilde"
         return None
-    s0, s1 = min(shaft), max(shaft)
-    off = m.copy()
-    off[s0:s1 + 1] = False                 # ink above or below the shaft
-    third = max(2, w // 3)
-    left, right = off[:, :third].sum(), off[:, w - third:].sum()
-    if right >= 4 and right >= 3 * left and off[:s0, w - third:].any() and off[s1 + 1:, w - third:].any():
+    # an arrow's head stands above and below its shaft at the right end; a bar is as thick all along
+    tops = [int(np.nonzero(m[:, x])[0][0]) if m[:, x].any() else h for x in range(w)]
+    bottoms = [int(np.nonzero(m[:, x])[0][-1]) if m[:, x].any() else -1 for x in range(w)]
+    body = range(0, max(2, w // 2))                 # the shaft: the left half
+    head = range(w - max(3, int(w * 0.4)), w)       # the head: the right 40%
+    shaft_top = float(np.median([tops[x] for x in body]))
+    shaft_bottom = float(np.median([bottoms[x] for x in body]))
+    above = shaft_top - min(tops[x] for x in head)
+    below = max(bottoms[x] for x in head) - shaft_bottom
+    left_out = max(shaft_top - min(tops[x] for x in body), max(bottoms[x] for x in body) - shaft_bottom)
+    # the breve of й: both ends up, the middle down (an arrow is up at the right end only)
+    q = max(2, w // 4)
+    middle = float(np.median([tops[x] for x in range(w // 3, w - w // 3)] or [shaft_top]))
+    if min(tops[:q]) <= middle - 2 and min(tops[-q:]) <= middle - 2:
+        return None
+    if above >= 1 and below >= 1 and above + below >= 2 and left_out < min(above, below) + 1:
         return "arrow"
-    if off.sum() <= 0.15 * m.sum():
+    if above <= 0.5 and below <= 0.5 and left_out <= 0.5:
         return "bar"
     return None
 

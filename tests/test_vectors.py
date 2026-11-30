@@ -27,9 +27,26 @@ class AccentsTest(unittest.TestCase):
     def test_accents_belong_to_the_innermost_block(self):
         found = v.accents(PAGE)
         self.assertEqual(sorted(found), ["/page/4/ListItem/3", "/page/4/Text/1"])
-        self.assertEqual([(a[2], a[3]) for a in found["/page/4/Text/1"]], [("bar", True), ("tilde", True), ("vec", True)])
+        self.assertEqual([(a.name, a.single) for a in found["/page/4/Text/1"]], [("bar", True), ("tilde", True), ("vec", True)])
         # \overline{xy} is over two letters: it counts (the scan has its mark) but is not changed
-        self.assertEqual([(a[2], a[3]) for a in found["/page/4/ListItem/3"]], [("overline", False), ("bar", True)])
+        self.assertEqual([(a.name, a.single) for a in found["/page/4/ListItem/3"]], [("overline", False), ("bar", True)])
+
+    def test_symbol_and_script(self):
+        found = v.accents('<p data-block-id="/page/1/Text/2"><math>\\min_{\\bar{\\omega}} L(\\bar \\omega) + x^\\tilde y</math></p>')
+        self.assertEqual([(a.symbol, a.script) for a in found["/page/1/Text/2"]],
+                         [("\\omega", True), ("\\omega", False), ("y", True)])
+
+    def test_in_script(self):
+        self.assertTrue(v.in_script("\\min_{x + "))
+        self.assertTrue(v.in_script("a^"))
+        self.assertFalse(v.in_script("\\min_{x} L("))
+        self.assertFalse(v.in_script("\\frac{a}{"))
+
+    def test_page_as_the_owner_needs_no_job(self):
+        page = '<div data-block-id="/page/4/Page/9"><math>\\bar x</math></div>'
+        where, sizes = v.boxes(BLOCKS)
+        where[(4, 9)] = [0, 0, 400, 600]
+        self.assertEqual(v.job_for(v.accents(page), where, sizes, Path("b.pdf"))["pages"], {})
 
     def test_only_inside_formulas(self):
         self.assertEqual(v.accents('<p data-block-id="/page/1/Text/1">команда \\bar в тексте</p>'), {})
@@ -66,6 +83,30 @@ class ApplyTest(unittest.TestCase):
         out, made = v.apply(PAGE, v.accents(PAGE), {"/page/4/Text/1": ["bar", "tilde", "arrow"]})
         self.assertEqual(out, PAGE)
         self.assertEqual(made, {})
+
+
+class ScriptTest(unittest.TestCase):
+    BLOCK = '<p data-block-id="/page/1/Text/2"><math>\\min_{\\bar{\\omega}} L(\\bar{\\omega}, \\bar{b})</math></p>'
+
+    def test_script_follows_the_same_symbol(self):
+        out, made = v.apply(self.BLOCK, v.accents(self.BLOCK), {"/page/1/Text/2": ["arrow", "bar"]})
+        self.assertIn("\\min_{\\vec{\\omega}} L(\\vec{\\omega}, \\bar{b})", out)
+        self.assertEqual(made, {"/page/1/Text/2": 2})
+
+    def test_script_alone_stays(self):
+        block = '<p data-block-id="/page/1/Text/2"><math>\\min_{\\bar{\\omega}} L(\\bar{x})</math></p>'
+        out, made = v.apply(block, v.accents(block), {"/page/1/Text/2": ["arrow"]})
+        self.assertIn("\\min_{\\bar{\\omega}} L(\\vec{x})", out)
+        self.assertEqual(made, {"/page/1/Text/2": 1})
+
+    def test_symbol_seen_as_bar_somewhere_stays(self):
+        block = '<p data-block-id="/page/1/Text/2"><math>\\min_{\\bar{\\omega}} \\bar{\\omega} \\bar{\\omega}</math></p>'
+        out, made = v.apply(block, v.accents(block), {"/page/1/Text/2": ["arrow", "bar"]})
+        self.assertIn("\\min_{\\bar{\\omega}} \\vec{\\omega} \\bar{\\omega}", out)
+
+    def test_other_counts_nothing_changes(self):
+        out, made = v.apply(self.BLOCK, v.accents(self.BLOCK), {"/page/1/Text/2": ["arrow"]})
+        self.assertEqual((out, made), (self.BLOCK, {}))
 
 
 class FixTest(unittest.TestCase):
