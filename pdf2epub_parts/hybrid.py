@@ -866,6 +866,8 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
         except (OSError, ValueError):
             ruled_cache = {}
         ruled_known = len(ruled_cache)
+        missing = [n for n in numbers if n in by_number and str(n) not in ruled_cache]
+        ruled_cache.update({str(n): f for n, f in ruled.find_all(pdf, missing, tmp).items()})
         found = find_index(pages, body)
         index = build_index(found, pages, {n: html_of(n) for n in found},
                             {n: not _digital(by_number[n], pictures) for n in found}) if found else {}

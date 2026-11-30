@@ -7,7 +7,9 @@ lines), crossed-out text and the rule over footnotes. In the book they come back
 empty lines, at their place on the page.
 """
 
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pdf2epub as base
@@ -39,6 +41,12 @@ def find(pdf: Path, number: int, tmp: Path) -> list[tuple[float, float, int]]:
 
 
 GAP = re.compile(rb"(?<=\x01)\x00{1,4}(?=\x01)")
+
+
+def find_all(pdf: Path, numbers: list[int], tmp: Path) -> dict[int, list[tuple[float, float, int]]]:
+    """find() for many pages at once, several drawn side by side (drawing a scan is the slow part)."""
+    with ThreadPoolExecutor(max_workers=max(1, min(8, os.cpu_count() or 1))) as pool:
+        return dict(zip(numbers, pool.map(lambda n: find(pdf, n, tmp), numbers)))
 
 
 def _span(row: bytes) -> tuple[int, int] | None:

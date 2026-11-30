@@ -236,6 +236,7 @@ class Page:
     height: float
     lines: list = field(default_factory=list)
     figures: list = field(default_factory=list)   # [(top, path)]
+    ruled: list = field(default_factory=list)     # lines to write on: [(top, bottom, how many)]
     as_picture: str | None = None                  # the whole page as a picture
     printed: int | None = None                     # page number printed on the page
     toc: int | None = None                         # index of the printed contents on this page
@@ -800,7 +801,8 @@ def build_blocks(pages: list[Page], body: float, skip_page: int | None, tocs: li
                 pb.blocks.append(Block("toc", level=page.toc, page=page.number))
             continue
         col_left, col_right = column_edges(page, fallback)
-        items = [(l.top, l) for l in page.lines] + [(top, src) for top, src in page.figures]
+        items = [(l.top, l) for l in page.lines] + [(top, src) for top, src in page.figures] \
+            + [(top, ("lines", n)) for top, _, n in page.ruled]
         items.sort(key=lambda x: x[0])
         prev: Line | None = None
         first = True
@@ -829,6 +831,12 @@ def build_blocks(pages: list[Page], body: float, skip_page: int | None, tocs: li
                 heading.clear()
 
         for _, item in items:
+            if isinstance(item, tuple):                     # lines to write on
+                close_heading()
+                pb.flush()
+                pb.blocks.append(Block("lines", level=item[1], page=page.number))
+                prev = None
+                continue
             if isinstance(item, str):                       # a picture among the text
                 close_heading()
                 pb.flush()
@@ -1407,6 +1415,12 @@ def convert(pdf: Path, out: Path, args, meta: tuple[str, str] | None = None) -> 
                 page.as_picture = "render"
             elif small:
                 page.figures = page_figures(pdf, page, tmp)
+
+        # lines to write on (a page for notes): drawn, so not in the text layer
+        from pdf2epub_parts import ruled                  # (it uses this module)
+        found = ruled.find_all(pdf, [p.number for p in pages if p.toc is None and not p.as_picture], tmp)
+        for page in pages:
+            page.ruled = found.get(page.number, [])
 
         # the cover: the first page as a picture; it is left out of the text when it is a picture itself
         cover = render_page(pdf, 1, tmp / "cover", COVER_HEIGHT) if pages[0].number == 1 else None

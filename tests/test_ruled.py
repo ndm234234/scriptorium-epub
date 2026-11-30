@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pdf2epub import Block  # noqa: E402
+from pdf2epub import Block, Page, build_blocks  # noqa: E402
 from pdf2epub_parts import ruled  # noqa: E402
 from test_epub import write  # noqa: E402
 
@@ -83,6 +83,13 @@ class PlaceTest(unittest.TestCase):
     def test_no_text_layer(self):
         self.assertEqual([b.kind for b in ruled.place(self.blocks, [(400, 500, 4)], {}, 600, 5)], ["h", "p", "lines"])
         self.assertEqual([b.kind for b in ruled.place(self.blocks, [(40, 100, 4)], {}, 600, 5)], ["lines", "h", "p"])
+
+
+class QuickTest(unittest.TestCase):
+    def test_lines_in_quick_mode(self):
+        pages = [Page(1, 400, 600, ruled=[(100, 400, 12)])]
+        blocks = build_blocks(pages, 10.0, None, [])
+        self.assertEqual([(b.kind, b.level) for b in blocks], [("page", 1), ("lines", 12)])
 
 
 class EpubTest(unittest.TestCase):
