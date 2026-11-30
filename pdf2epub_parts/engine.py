@@ -453,6 +453,11 @@ def split_pages(html_text: str) -> dict[int, str]:
     return pages
 
 
+def llama_threads() -> int:
+    """Threads for llama.cpp: half of the processor's."""
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
 def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: Path,
                runner=subprocess.run) -> dict[int, str]:
     """Recognise the given pages (0-based) of the PDF in "fast" or "accurate" mode.
@@ -479,6 +484,15 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
         env = dict(os.environ, LLAMA_CPP_BINARY=str(engine.llama_server))
         # Surya picks vLLM (a Docker image) by itself when it sees an NVIDIA card
         env.setdefault("SURYA_INFERENCE_BACKEND", "llamacpp")
+        # the model may write its end mark as text ("<|im_end|>") and then go on until the token cap:
+        # minutes of a loop that is cut out anyway (merge.cut_loop). It stops there instead.
+        env.setdefault("SURYA_STOP_STRINGS", "<|im_end|>")
+        # the model is loaded once for the book, not for every few pages: the next Marker run
+        # finds the server; stop_llama_server ends it when the book is done
+        env.setdefault("SURYA_INFERENCE_KEEP_ALIVE", "true")
+        # llama.cpp takes every processor thread by default, while Marker works on the same ones
+        # and some cores may be slow ones: half of them read twice as fast (same text)
+        env.setdefault("LLAMA_CPP_EXTRA_ARGS", f"-t {llama_threads()}")
         try:
             res = runner([str(a) for a in args], env=env, capture_output=True, check=False,
                          timeout=TIMEOUT_START + TIMEOUT_PAGE * len(pages))

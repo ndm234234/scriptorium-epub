@@ -647,7 +647,7 @@ Every page is read from its picture, the way a person reads it, by
    when the book is done. A power cut is the same as Ctrl+C, without the draft: every page is
    written whole or not at all, and carries a checksum, so a page that comes back damaged (a
    shared folder may not reach the disk as surely as the system's own) is made again rather than
-   lost; at most the four pages being read at the moment are read again. The book is on the disk
+   lost; at most the eight pages being read at the moment are read again. The book is on the disk
    before its work is removed.
 4. Stopped with Ctrl+C during the careful pass, it first makes a draft of the whole book to look
    at: `In/Drafts/<book> (draft).epub`, titled `<title> (draft: 120 of 228 pages checked)`. The

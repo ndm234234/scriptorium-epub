@@ -403,6 +403,12 @@ class MarkerRunTest(unittest.TestCase):
         self.assertIn("<b>жирным</b>", pages[5])
         self.assertNotIn("Крепкие", pages[5])
 
+    def test_llama_threads_half_of_the_processor(self):
+        with mock.patch.object(eng.os, "cpu_count", return_value=16):
+            self.assertEqual(eng.llama_threads(), 8)
+        with mock.patch.object(eng.os, "cpu_count", return_value=None):
+            self.assertEqual(eng.llama_threads(), 1)
+
     def test_run_marker_command(self):
         runner, calls = self.fake_marker()
         pages = eng.run_marker(self.engine, self.pdf, "accurate", [3, 4], self.dir / "work", runner=runner)
@@ -413,6 +419,9 @@ class MarkerRunTest(unittest.TestCase):
         self.assertEqual(args[args.index("--output_format") + 1], "html")
         self.assertEqual(env["LLAMA_CPP_BINARY"], str(self.engine.llama_server))
         self.assertEqual(env["SURYA_INFERENCE_BACKEND"], "llamacpp", "not vLLM in Docker on an NVIDIA card")
+        self.assertEqual(env["SURYA_STOP_STRINGS"], "<|im_end|>", "a loop stops at the model's end mark")
+        self.assertEqual(env["SURYA_INFERENCE_KEEP_ALIVE"], "true", "the model is loaded once for the book")
+        self.assertEqual(env["LLAMA_CPP_EXTRA_ARGS"], f"-t {eng.llama_threads()}")
         self.assertEqual(set(pages), {4, 5})
         img = re.search(r'src="([^"]+)"', pages[5]).group(1)
         self.assertTrue(Path(img).is_file(), img)

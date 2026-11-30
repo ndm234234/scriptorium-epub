@@ -27,7 +27,7 @@ from pdf2epub_parts.index import build_index, find_index
 from pdf2epub_parts.merge import merge_page, needs_retry
 from pdf2epub_parts import ruled, vectors
 
-ACC_BATCH = 4          # pages per accurate run (the model is loaded once per run)
+ACC_BATCH = 8          # pages per accurate run: as many as llama.cpp reads at once (Surya gives it 8 slots)
 FAIL_LIMIT = 8         # accurate failing on this many pages in a row: something is broken, stop the book
 BLANK_SUSPECT = 8          # accurate empty while fast has this many words: the reading failed
 CHECK_COVERAGE = 0.9   # pages checked less well than this are named in the summary
