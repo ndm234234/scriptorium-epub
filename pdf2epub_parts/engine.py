@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from pdf2epub_parts import vectors
+
 ENGINE_DIR = Path.home() / ".local" / "share" / "pdf2epub"
 
 # Exact versions: a newer Marker may change the HTML the rest of pdf2epub reads
@@ -436,7 +438,8 @@ class MarkerError(Exception):
 def split_pages(html_text: str) -> dict[int, str]:
     """Marker's paginated HTML -> {page index (0-based): inner HTML of that page}."""
     pages: dict[int, str] = {}
-    opener = re.compile(r"<div\s+class=['\"]page['\"]\s+data-page-id=['\"](\d+)['\"]\s*>")
+    # <div class="page" data-page-id="7">, maybe with more attributes (data-block-id)
+    opener = re.compile(r"<div\s+class=['\"]page['\"][^>]*?\sdata-page-id=['\"](\d+)['\"][^>]*>")
     tag = re.compile(r"<(/?)div\b[^>]*>", re.I)
     pos = 0
     while (m := opener.search(html_text, pos)):
@@ -470,6 +473,9 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
         args = [engine.marker_single, short, "--mode", mode, "--force_ocr", "--strip_existing_ocr",
                 "--paginate_output", "--output_format", "html",
                 "--page_range", ",".join(str(p) for p in pages), "--output_dir", tmp / "out"]
+        if mode == "accurate":
+            # where every block is, to put back the vector arrows the model read as bars (vectors.py)
+            args += ["--add_block_ids", "--debug_json", "--debug_data_folder", tmp / "debug"]
         env = dict(os.environ, LLAMA_CPP_BINARY=str(engine.llama_server))
         # Surya picks vLLM (a Docker image) by itself when it sees an NVIDIA card
         env.setdefault("SURYA_INFERENCE_BACKEND", "llamacpp")
@@ -491,7 +497,17 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
                 shutil.move(str(f), target)
                 html_text = re.sub(r"""src=(['"])""" + re.escape(f.name) + r"\1",
                                    lambda _: f'src="{html.escape(str(target))}"', html_text)
-        return split_pages(html_text)
+        if mode != "accurate":
+            return split_pages(html_text)
+        blocks = next(iter(sorted((tmp / "debug").glob("*/blocks.json"))), tmp / "debug" / "blocks.json")
+        html_text, changed, problem = vectors.fix(html_text, blocks, short, engine.python, runner=runner)
+        result = split_pages(html_text)
+        for n in result:
+            result[n] = vectors.note(result[n], changed.get(n, 0))
+        if problem and result:
+            first = min(result)
+            result[first] += vectors.FAILED.format(html.escape(problem.replace("--", "- -"))[:300])
+        return result
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

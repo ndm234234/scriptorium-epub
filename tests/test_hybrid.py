@@ -748,6 +748,7 @@ class PageNoteTest(unittest.TestCase):
         self.assertEqual(hy.page_note("empty", {}, False), "empty page")
         self.assertEqual(hy.page_note("accurate", {"loop_cut": True, "coverage": 1.0}, False),
                          "a recognition loop cut out")
+        self.assertEqual(hy.page_note("accurate", {"vectors": 3, "coverage": 1.0}, False), "3 vector arrows put back")
 
     def test_short_time(self):
         self.assertEqual([hy._short(s) for s in (0, 7.4, 59.6, 61, 3725)], ["0:00", "0:07", "1:00", "1:01", "1:02:05"])

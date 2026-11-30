@@ -671,7 +671,8 @@ Every page is read from its picture, the way a person reads it, by
 ```
 
 Each page line says what the check did on it (`ok`, words fixed by the vote, missing pieces
-put back from the fast reading, a page read twice, the fast reading used instead). `⏱` is the time
+put back from the fast reading, a page read twice, a recognition loop cut out, vector arrows put
+back, the fast reading used instead). `⏱` is the time
 the page took: Marker reads pages four at a time, so each gets its share of the batch, plus
 any second reading of its own. The same time is in `log.txt` and in `report.json`. The last
 line is live: it shows which pages Marker is reading and for how long.
@@ -720,6 +721,11 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
   which EPUB readers and browsers draw as formulas. The converter (`latex2mathml`) is
   installed with the engine, also into an engine installed earlier; a formula it can't
   convert stays as LaTeX. Labels of a diagram kept as a picture don't come back as text.
+  The small arrow over a vector (ω⃗) is often read as a bar or a tilde (ω̄, ω̃): where the
+  scan shows an arrow there, it is put back. Each mark over a letter is looked at on the page
+  (an arrow has a head on the right); a block is changed only when it has as many marks on the
+  scan as its formulas have accents, and only bars and tildes become arrows, never the other
+  way round. The page line says how many were put back.
 - **Drawings that look like tables** (recognition mode): a chart with its labels outside the
   grid, a form to fill in, the boxes of a diagram. Marker makes a table of them, and a
   different one in each pass. Such a table is cut out of the page as a picture, with its

@@ -25,6 +25,7 @@ from pdf2epub_parts.markup import (fix_drop_cap, join_pages, link_endnotes, merg
                                    running_head_offset, strip_running_heads, take_footnotes, tocs_from_blocks)
 from pdf2epub_parts.index import build_index, find_index
 from pdf2epub_parts.merge import merge_page, needs_retry
+from pdf2epub_parts import vectors
 
 ACC_BATCH = 4          # pages per accurate run (the model is loaded once per run)
 FAIL_LIMIT = 8         # accurate failing on this many pages in a row: something is broken, stop the book
@@ -441,6 +442,8 @@ def page_note(source: str, info: dict, retried: bool) -> str:
     parts = ["read twice"] if retried else []
     if info.get("loop_cut"):
         parts.append("a recognition loop cut out")
+    if info.get("vectors"):
+        parts.append(f"{info['vectors']} vector arrow{'s' if info['vectors'] > 1 else ''} put back")
     fixed, put_back = info.get("fixed_words", 0), info.get("inserted_blocks", 0)
     if fixed:
         parts.append(f"{fixed} word{'s' if fixed > 1 else ''} fixed")
@@ -718,6 +721,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                 retried, info = False, {}
                 if acc_html and acc_html.strip():
                     result = merge_page(acc_html, fast_html, layer[n], digital)
+                    used = read(acc_file(n))                 # the reading the page is made from (as kept)
                     if needs_retry(result):
                         retried = True
                         again: dict[int, str] = {}
@@ -726,12 +730,16 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                             second = merge_page(strip_running_heads(again[n], n, offset), fast_html, layer[n], digital)
                             if (second.looped, -second.coverage, second.extra_run) < \
                                     (result.looped, -result.coverage, result.extra_run):
-                                result = second
+                                result, used = second, again[n]
                     merged, source = result.html, result.source
                     info = {"fixed_words": result.fixed_words, "inserted_blocks": result.inserted_blocks,
                             "coverage": round(result.coverage, 3)}
                     if result.loop_cut:
                         info["loop_cut"] = True
+                    if vectors.noted(used) and source != "fast":
+                        info["vectors"] = vectors.noted(used)
+                    if vectors.failure(used):
+                        log(f"page {n}: vector arrows not checked ({vectors.failure(used)})")
                     if source == "fast":
                         info["reason"] = "accurate read too little"     # less than half of what fast read
                     if result.looped and fast_html.strip():
