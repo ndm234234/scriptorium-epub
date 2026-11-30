@@ -24,6 +24,9 @@ EXTRA_RUN = 20             # this many words in a row that no witness has: recog
 ELSEWHERE = 0.6            # a "missing" piece whose word triples are this much on the page has only moved
 # the model's own tokens (<|im_end|>, <|87|>) in its text: it ran on past the page, a loop
 MODEL_TOKEN = re.compile(r"<\|(?:im_\w*|\d+)\|?>|\|im_(?:start|end)\|>")
+# ... and what is left of them around: <|im|>, |im_end|>, <|im_, a lone | or <| between them
+MODEL_JUNK = re.compile(r"<\|(?:im_?\w*|\d+)?\|?>?|\|?im_(?:start|end)?\|?>?|\|")
+LOOP_MIN_WORDS = 3         # a shorter block coming again is not taken for a loop
 
 
 # ---------------------------------------------------------------- a tiny HTML tree
@@ -221,6 +224,7 @@ class MergeResult:
     max_missing_run: int = 0
     extra_run: int = 0          # longest run of accurate words no witness has
     looped: bool = False        # ... and it repeats itself (a recognition loop)
+    loop_cut: bool = False      # the model's tokens and what it read again after them were cut out
 
 
 def _covered(witness: list[Tok], acc: list[Tok]) -> set[int]:
@@ -289,7 +293,60 @@ def _on_pictures(witness: list[Tok], acc: list[Tok], pictures: list[int], covere
     return out
 
 
+def _times(words: list[str], run: list[str]) -> int:
+    """How many times run is in words, as a whole."""
+    n = len(run)
+    return sum(1 for i in range(len(words) - n + 1) if words[i:i + n] == run)
+
+
+def _strip_junk(node) -> None:
+    if isinstance(node, Text):
+        node.s = MODEL_JUNK.sub(" ", node.s)
+    elif node.tag != "math":
+        for c in node.children:
+            _strip_junk(c)
+
+
+def _has_content(node) -> bool:
+    if isinstance(node, Text):
+        return bool(node.s.strip())
+    return node.tag in ("math", "img", "table") or any(_has_content(c) for c in node.children)
+
+
+def cut_loop(acc_html: str, fast_html: str, layer_text: str) -> str:
+    """The accurate page without the model's own tokens and the pieces it read again after them.
+
+    A piece coming again stays only as many times as the fast reading or the PDF layer has it."""
+    root = parse(acc_html)
+    units = units_of(root)
+    for u in units:
+        for n in u.nodes:
+            _strip_junk(n)
+    witnesses = [[norm(t.word) for t in tokens_of(units_of(parse(fast_html or "")))],
+                 [norm(t.word) for t in layer_tokens(layer_text)]]
+    kept: list[str] = []
+    for u in units:
+        if not any(_has_content(n) for n in u.nodes):
+            drop = True
+        else:
+            words = [norm(t.word) for t in tokens_of([u])]
+            drop = False
+            if len(words) >= LOOP_MIN_WORDS and _times(kept, words):
+                allowed = max([_times(w, words) for w in witnesses if w] or [1])
+                drop = _times(kept, words) >= allowed
+            if not drop:
+                kept += words
+        if drop:
+            for n in u.nodes:
+                if n in u.parent.children:
+                    u.parent.children.remove(n)
+    return serialize(root)
+
+
 def merge_page(acc_html: str, fast_html: str, layer_text: str, digital: bool) -> MergeResult:
+    loop_cut = bool(MODEL_TOKEN.search(html.unescape(acc_html)))
+    if loop_cut:
+        acc_html = cut_loop(acc_html, fast_html, layer_text)
     acc_root = parse(acc_html)
     acc_units = units_of(acc_root)
     acc = tokens_of(acc_units)
@@ -457,11 +514,12 @@ def merge_page(acc_html: str, fast_html: str, layer_text: str, digital: bool) ->
         s, e = max(_runs(len(acc), seen), key=lambda r: r[1] - r[0])
         grams = _grams(acc_words[s:e])
         looped = len(set(grams)) < 0.5 * len(grams)
-    if MODEL_TOKEN.search(html.unescape(acc_html)):
+    if MODEL_TOKEN.search(html.unescape(serialize(acc_root))):     # cutting it out did not work
         looped = True
 
     source = "spliced" if inserted or partial else "accurate"
-    return MergeResult(serialize(acc_root), source, len(edits), inserted + partial, cov, max_run, extra, looped)
+    return MergeResult(serialize(acc_root), source, len(edits), inserted + partial, cov, max_run, extra, looped,
+                       loop_cut)
 
 
 def needs_retry(result: MergeResult) -> bool:

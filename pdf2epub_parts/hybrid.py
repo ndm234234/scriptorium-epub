@@ -439,6 +439,8 @@ def page_note(source: str, info: dict, retried: bool) -> str:
     if source == "fast":
         return f"⚠️ fast reading used ({info.get('reason', 'accurate failed')})"
     parts = ["read twice"] if retried else []
+    if info.get("loop_cut"):
+        parts.append("a recognition loop cut out")
     fixed, put_back = info.get("fixed_words", 0), info.get("inserted_blocks", 0)
     if fixed:
         parts.append(f"{fixed} word{'s' if fixed > 1 else ''} fixed")
@@ -728,6 +730,8 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
                     merged, source = result.html, result.source
                     info = {"fixed_words": result.fixed_words, "inserted_blocks": result.inserted_blocks,
                             "coverage": round(result.coverage, 3)}
+                    if result.loop_cut:
+                        info["loop_cut"] = True
                     if source == "fast":
                         info["reason"] = "accurate read too little"     # less than half of what fast read
                     if result.looped and fast_html.strip():

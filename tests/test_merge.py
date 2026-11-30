@@ -171,15 +171,51 @@ class SpliceTest(unittest.TestCase):
         r = merge_page(page, page, "", digital=False)
         self.assertEqual(r.extra_run, 0)
 
-    def test_model_tokens_are_a_loop(self):
-        page = "<p>Обычный текст страницы об уходе за садом и о работе в теплице и на грядках.</p>"
-        junk = "<p>&lt;|im_end|&gt; &lt;|im_start|&gt;|im_end|&gt;&lt;|87|&gt;&lt;|965|&gt;&lt;|1000|&gt;</p>"
-        r = merge_page(page + junk + page, page, "", digital=False)
-        self.assertTrue(r.looped)
-        self.assertTrue(needs_retry(r))
-        r = merge_page("<p>Отношение a &lt;| b и |b| &lt; 1 встречается в формулах.</p>",
-                       "<p>Отношение a &lt;| b и |b| &lt; 1 встречается в формулах.</p>", "", digital=False)
+    JUNK = ("<p>&lt;|im_end|&gt; &lt;|im_start|&gt;|&lt;|im_end|&gt; &lt;|im_start|&gt;|im_end|&gt;"
+            "&lt;|87|&gt;&lt;|965|&gt;&lt;|1000|&gt;</p>")
+    HEAD = "Обрезка яблонь весной"
+    P1 = "Ранней весной садовник осматривает каждое дерево и решает, какие ветви мешают кроне."
+    P2 = "Срезы замазывают садовым варом, чтобы рана затянулась быстрее и не загнила."
+
+    def test_loop_at_the_end_cut_out(self):
+        page = f"<h2>{self.HEAD}</h2><p>{self.P1}</p><p>{self.P2}</p>"
+        again = f"<p><b>{self.HEAD}</b></p><p><i>{self.P1}</i></p>"
+        acc = page + "".join(self.JUNK + again for _ in range(10)) + self.JUNK
+        r = merge_page(acc, page, "", digital=False)
+        out = text(r.html)
+        self.assertEqual([out.count(w) for w in ("Обрезка", "Ранней", "Срезы")], [1, 1, 1], r.html)
+        self.assertNotIn("im_", r.html)
+        self.assertTrue(r.loop_cut)
         self.assertFalse(r.looped)
+        self.assertFalse(needs_retry(r))
+        self.assertIn("<h2>", r.html)               # the first reading stays, with its markup
+
+    def test_loop_in_the_middle_cut_out(self):
+        acc = f"<p>{self.P1}</p>{self.JUNK}<p>{self.P1}</p>{self.JUNK}<p>{self.P2}</p>"
+        r = merge_page(acc, f"<p>{self.P1}</p><p>{self.P2}</p>", "", digital=False)
+        out = text(r.html)
+        self.assertEqual([out.count(w) for w in ("Ранней", "Срезы")], [1, 1], r.html)
+        self.assertFalse(needs_retry(r))
+
+    def test_a_real_repeat_stays(self):
+        # the page does say it twice: the fast reading saw it twice too
+        acc = f"<p>{self.P1}</p><p>{self.P2}</p>{self.JUNK}<p>{self.P1}</p>"
+        r = merge_page(acc, f"<p>{self.P1}</p><p>{self.P2}</p><p>{self.P1}</p>", "", digital=False)
+        self.assertEqual(text(r.html).count("Ранней"), 2, r.html)
+        self.assertNotIn("im_", r.html)
+
+    def test_loop_with_made_up_text_read_again(self):
+        made_up = "<p>" + " ".join(["и снова про грядки"] * 30) + "</p>"
+        acc = f"<p>{self.P1}</p>{self.JUNK}{made_up}"
+        r = merge_page(acc, f"<p>{self.P1}</p>", "", digital=False)
+        self.assertTrue(needs_retry(r))
+
+    def test_bars_in_formulas_are_not_model_tokens(self):
+        page = "<p>Отношение a &lt;| b и |b| &lt; 1 встречается в формулах.</p>"
+        r = merge_page(page, page, "", digital=False)
+        self.assertFalse(r.looped)
+        self.assertFalse(r.loop_cut)
+        self.assertIn("|b|", r.html)
 
     def test_junk_not_spliced(self):
         acc = "<p>Хороший садовник должен быть в саду и наслаждаться им.</p>"
