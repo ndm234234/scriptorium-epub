@@ -396,6 +396,44 @@ def align_paragraphs(blocks: list[Block], pages: list, body: float) -> None:
                 paras[i].align = "right"
 
 
+BOX_GAP = 0.6          # sizes: a gap this wide inside a line, between two sizes of type, is the edge of a box
+
+
+def _parts(line) -> list:
+    """A line of the text layer cut where a box set beside the text begins: the text layer runs the
+    column's line and the box's line at the same height into one."""
+    pieces = sorted(line.pieces, key=lambda p: p.left)
+    parts = [[pieces[0]]]
+    for p in pieces[1:]:
+        prev = parts[-1][-1]
+        if p.left - prev.right > BOX_GAP * min(p.size, prev.size) and abs(p.size - prev.size) >= 1:
+            parts.append([p])
+        else:
+            parts[-1].append(p)
+    return [base.Line(part, line.page) for part in parts]
+
+
+def layer_text(page) -> str:
+    """The page's text layer in reading order: a box beside a narrow column after the column, as the
+    recognised page has it, not woven into it line by line."""
+    out, box, edge = [], [], None
+    for line in page.lines:
+        parts = _parts(line)
+        if len(parts) > 1:
+            out.append(parts[0].text)
+            box += [x.text for x in parts[1:]]
+            edge = parts[1].left
+        elif edge is not None and line.left >= edge - line.size:
+            box.append(line.text)           # a line of the box below the column's last
+        elif edge is not None and line.right < edge:
+            out.append(line.text)           # a line of the column below the box's last
+        else:
+            out += box
+            box, edge = [], None
+            out.append(line.text)
+    return " ".join(t for t in out + box if t)
+
+
 def front_page_breaks(blocks: list[Block]) -> None:
     """A title page, a dedication, an imprint each start a page of their own, as in the book: among the
     first pages, a page all of whose text is set in the middle or at the right (or is headings), and the
@@ -629,7 +667,7 @@ def _convert(pdf, out, title, author, lang, engine, keep_work, progress, run, st
         sizes[line.size] += len(line.text)
     body = base.weighted_median(sizes) if sizes else 10.0
     base.drop_headers_footers(pages, body)
-    layer = {p.number: " ".join(l.text for l in p.lines) for p in pages}
+    layer = {p.number: layer_text(p) for p in pages}
     pictures = base.read_images(pdf)
     total = len(pages)
     if only:

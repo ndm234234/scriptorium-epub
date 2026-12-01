@@ -785,6 +785,39 @@ class AlignmentTest(unittest.TestCase):
         self.assertEqual(b.align, "")
 
 
+class LayerTextTest(unittest.TestCase):
+    @staticmethod
+    def page(rows):
+        """A page of lines, each a list of (left, right, size, text) pieces, one under another."""
+        from pdf2epub import Line, Page, Piece
+        page = Page(30, 480, 640)
+        for i, row in enumerate(rows):
+            page.lines.append(Line([Piece(100 + 13 * i, left, right - left, size, size, [(text, False, False)])
+                                    for left, right, size, text in row], 30))
+        return page
+
+    def test_box_beside_a_narrow_column_comes_after_it(self):
+        """A box set beside the text, in a smaller type: the text layer has each line of the column and
+        of the box as one line; the column is read first, then the box. A justified line's last piece
+        takes its stretched space along, ending close to the box."""
+        page = self.page([[(65, 420, 12, "Река течёт к морю, и её путь виден издалека.")],
+                          [(65, 223, 12, "Старый лодочник знал"), (250, 396, 10, "Полезная подсказка")],
+                          [(65, 243, 12, "каждый порог и каж-"), (250, 396, 10, "Смотрите на цвет во-")],
+                          [(65, 223, 12, "дую мель на ней."), (250, 396, 10, "ды перед порогом.")],
+                          [(250, 396, 10, "Тёмная вода глубже.")],
+                          [(65, 223, 12, "Так он и плавал.")],
+                          [(65, 420, 12, "Весной вода поднималась до самых мельниц.")]])
+        self.assertEqual(hy.layer_text(page),
+                         "Река течёт к морю, и её путь виден издалека. Старый лодочник знал каждый порог и каж- "
+                         "дую мель на ней. Так он и плавал. Полезная подсказка Смотрите на цвет во- ды перед порогом. Тёмная вода "
+                         "глубже. Весной вода поднималась до самых мельниц.")
+
+    def test_table_rows_stay_rows(self):
+        page = self.page([[(65, 120, 10, "Утро"), (250, 300, 10, "Чай")],
+                          [(65, 120, 10, "Вечер"), (250, 300, 10, "Молоко")]])
+        self.assertEqual(hy.layer_text(page), "Утро Чай Вечер Молоко")
+
+
 class FrontPageBreaksTest(unittest.TestCase):
     def test_title_pages_each_on_a_page_of_their_own(self):
         from pdf2epub import Block
