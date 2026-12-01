@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from pdf2epub_parts import vectors
+from pdf2epub_parts import figures, vectors
 
 ENGINE_DIR = Path.home() / ".local" / "share" / "pdf2epub"
 
@@ -514,7 +514,9 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
         if mode != "accurate":
             return split_pages(html_text)
         blocks = next(iter(sorted((tmp / "debug").glob("*/blocks.json"))), tmp / "debug" / "blocks.json")
+        html_text, figure_problem = figures.fix(html_text, blocks, short, runner=runner)
         html_text, changed, problem = vectors.fix(html_text, blocks, short, engine.python, runner=runner)
+        problem = problem or figure_problem
         result = split_pages(html_text)
         for n in result:
             result[n] = vectors.note(result[n], changed.get(n, 0))
