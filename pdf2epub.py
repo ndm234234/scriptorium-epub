@@ -457,6 +457,7 @@ class TocEntry:
     level: int = 1
     anchor: str = ""    # id of the place in the text it leads to
     html: str = ""      # the title with markup (formulas), when the plain one is not enough
+    part: bool = False  # the title of a part between the chapters (printed without a page number)
 
 
 @dataclass
@@ -467,6 +468,18 @@ class Toc:
     anchor: str = ""
 
 
+LEADER = r"[.…·_](?: ?[.…·_]){2,}"     # dot leaders, also spaced out: "....", ". . ."
+
+
+def _title_left(line: Line) -> float:
+    """Where the title of a contents line starts: a chapter number set big in the margin is not its indent."""
+    pieces = sorted(line.pieces, key=lambda p: p.left)
+    if len(pieces) > 1 and re.fullmatch(r"\d{1,3}\.?", pieces[0].text.strip()) and pieces[0].size > 1.2 * pieces[1].size:
+        text = pieces[1].text
+        return pieces[1].left + 0.25 * pieces[1].size * (len(text) - len(text.lstrip()))   # a space: a quarter of the size
+    return line.left
+
+
 def toc_lines(page: Page, body: float) -> list[tuple[Line, str, int | None]]:
     """Lines of a page as (line, text, page number at its right end or None)."""
     rows = []
@@ -474,12 +487,12 @@ def toc_lines(page: Page, body: float) -> list[tuple[Line, str, int | None]]:
         pieces = sorted(line.pieces, key=lambda p: p.left)
         text = line.text.rstrip()
         # after dot leaders the page number may come apart: "Random forests ...... 13 7"
-        lead = re.search(r"[.…·_]{3,}\s*(\d[\d ]*)$", text)
+        lead = re.search(LEADER + r"\s*(\d[\d ]*)$", text)
         if lead and len(lead.group(1).replace(" ", "")) <= 4:
             text = text[:lead.start(1)] + lead.group(1).replace(" ", "")
         m = re.fullmatch(r"(.*?\w.*?)[\s.…·_]*?(\d{1,4})", text)
         # dot leaders before the number are sure, also in a line that is one piece of text
-        sure = bool(m and re.search(r"\w.*?[.…·_]{3,}\s*\d{1,4}$", text))
+        sure = bool(m and re.search(r"\w.*?" + LEADER + r"\s*\d{1,4}$", text))
         if m and not sure and len(pieces) > 1 and re.fullmatch(r"[.…·_\s]*\d{1,4}", pieces[-1].text.strip()):
             gap = pieces[-1].left - max(p.right for p in pieces[:-1])
             sure = gap > 1.5 * body
@@ -515,16 +528,27 @@ def find_tocs(pages: list[Page], body: float) -> list[Toc]:
             groups.append([page])
 
     def clean(text):
-        text = re.sub(r"\s*[.…·_]{3,}[^\w(\[]*$", "", text)      # dot leaders and a stray mark after them
+        text = re.sub(r"\s*" + LEADER + r"[^\w(\[]*$", "", text)      # dot leaders and a stray mark after them
         text = re.sub(r"\s+([,.:;!?])", r"\1", re.sub(r"\s+", " ", text))
         text = re.sub(r"([,:;!?])(?=[^\W\d_])|(\.)(?=[^\W\d_]{2})", r"\1\2 ", text)  # "9.ТЕКСТ" -> "9. ТЕКСТ"
         return text.strip(" .")
+
+    def part_entry(lines: list[Line], number: int, page: int) -> TocEntry:
+        """A part's title, its lines as printed; it leads to the page of its first chapter (the part's own
+        page is found before it). Lines of another size are titles of their own ("Part I" / "The start")."""
+        title = lines[0].text
+        for prev, l in zip(lines, lines[1:]):
+            apart = abs(l.size - prev.size) > 0.5 and not re.search(r"[.,:;!?]$", title)
+            title += (". " if apart else " ") + l.text
+        return TocEntry(clean(title), number, lines[0].left, page, level=1,
+                        html="<br/>".join(esc(l.text) for l in lines), part=True)
 
     tocs: list[Toc] = []
     for group in groups:
         current = Toc("", [], [])
         found = [current]
         pending: list[Line] = []     # lines of a title that goes on to the next line
+        heads: list[Line] = []       # lines standing apart between two entries: the title of a part
         loose: list[Line] = []       # lines standing apart: the heading of a new contents
 
         def stand_apart(lines: list[Line]) -> list[Line]:
@@ -541,9 +565,12 @@ def find_tocs(pages: list[Page], body: float) -> list[Toc]:
                     continue                                # dot leaders, stray marks
                 near = pending[-1] if pending else None
                 if near is not None and line.top - near.bottom > 1.2 * near.height:
+                    heads += pending
                     loose = stand_apart(pending)            # not part of the next entry
                     pending = []
-                if near is not None and not 0.85 < line.size / max(near.size, 0.1) < 1.18:
+                elif near is not None and (not 0.85 < line.size / max(near.size, 0.1) < 1.18
+                                         or line.all_bold != near.all_bold):
+                    heads += pending
                     loose = stand_apart(pending)            # another font: a heading, not this entry
                     pending = []
                 if number is None:
@@ -554,15 +581,20 @@ def find_tocs(pages: list[Page], body: float) -> list[Toc]:
                 if current.entries and number < current.entries[-1].number - 10:
                     current = Toc(" ".join(l.text for l in loose), [], [])  # page numbers start again: another contents
                     found.append(current)
-                loose = []
+                    heads = []
+                heads = [l for l in heads if re.search(r"[^\W\d_]", l.text)]     # not a page number under the list
+                if current.entries and heads:
+                    current.entries.append(part_entry(heads, number, page.number))
+                loose, heads = [], []
                 first = pending[0] if pending else line
                 full = clean(" ".join([l.text for l in pending] + [text]))
-                current.entries.append(TocEntry(full, number, first.left, page.number))
+                current.entries.append(TocEntry(full, number, _title_left(first), page.number))
                 if page.number not in current.pages:
                     current.pages.append(page.number)
                 pending = []
             if not current.entries and pending:
                 loose = stand_apart(pending)
+            heads += pending                                # a part's title at the foot of the page
         for toc in found:
             numbers = [e.number for e in toc.entries]
             rising = sum(1 for a, b in zip(numbers, numbers[1:]) if b >= a)
@@ -576,6 +608,10 @@ def find_tocs(pages: list[Page], body: float) -> list[Toc]:
 
 def set_levels(entries: list[TocEntry], body: float) -> None:
     """Nesting from the indent; odd and even pages may have different margins."""
+    parts = [e for e in entries if e.part]
+    entries = [e for e in entries if not e.part]
+    for e in parts:
+        e.level = 1
     base = {}
     for e in entries:
         base[e.page % 2] = min(base.get(e.page % 2, e.left), e.left)
@@ -598,6 +634,8 @@ def page_offset(pages: list[Page], tocs: list[Toc], blocks: list) -> int:
     guesses = Counter()
     for toc in tocs:
         for e in toc.entries:
+            if e.part:
+                continue                # its number is its first chapter's page, not its own
             for b in blocks:
                 if b.kind == "h" and similarity(e.title, b.text) >= 0.85:
                     guesses[b.page - e.number] += 1
@@ -616,6 +654,9 @@ def similarity(title: str, text: str) -> float:
     if len(b) < len(a):
         a = a[:len(b)]          # a heading may be shorter than the entry ("ВВЕДЕНИЕ")
     return difflib.SequenceMatcher(None, a, b[:len(a)]).ratio()
+
+
+PART_PAGES = 4         # a part's page is found this many pages before its first chapter
 
 
 def anchor_tocs(blocks: list, tocs: list[Toc], offset: int) -> None:
@@ -638,12 +679,13 @@ def anchor_tocs(blocks: list, tocs: list[Toc], offset: int) -> None:
         start = 0
         for e in toc.entries:
             target = e.number + offset
+            back = PART_PAGES if e.part else 1      # a part's own page comes before its first chapter
             best, best_score = None, 0.0
             for i in range(start, len(blocks)):
                 b = blocks[i]
                 if b.page > target + 1:
                     break
-                if b.kind not in ("h", "p") or b.page < target - 1 or b.page in toc_pages:
+                if b.kind not in ("h", "p") or b.page < target - back or b.page in toc_pages:
                     continue
                 score = similarity(e.title, b.text) + (0.08 if b.kind == "h" else 0) - 0.04 * abs(b.page - target)
                 if score > best_score:
@@ -930,6 +972,7 @@ div.cover img { max-width: 100%; max-height: 100vh; }
 div.toc p { text-indent: 0; text-align: left; margin: 0.3em 0;
     -webkit-hyphens: manual; hyphens: manual; adobe-hyphenate: none; }
 div.toc p.toc1 { margin-top: 0.8em; font-weight: bold; }
+div.toc p.tocpart { margin-top: 1.2em; text-align: center; font-weight: bold; }
 div.toc p.toc2 { padding-left: 1.2em; }
 div.toc p.toc3 { padding-left: 2.4em; }
 div.toc a { text-decoration: none; color: inherit; }
@@ -1048,7 +1091,10 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
             link = href(e.anchor)
             title = e.html or esc(e.title)
             name = f'<a href="{link}">{title}</a>' if link else title
-            rows.append(f'<p class="toc{e.level}"><span class="pg">{e.number}</span>{name}</p>')
+            if e.part:
+                rows.append(f'<p class="tocpart">{name}</p>')
+            else:
+                rows.append(f'<p class="toc{e.level}"><span class="pg">{e.number}</span>{name}</p>')
         return f'<div class="toc"{id_attr}>\n' + "\n".join(rows) + "\n</div>"
 
     toc = []   # (level, title, href) made from headings, when there is no printed contents

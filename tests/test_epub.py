@@ -149,6 +149,69 @@ class LayerContentsTest(unittest.TestCase):
         self.assertEqual([e.number for e in entries], [15, 17, 17, 19, 33, 35, 137, 138, 140], "13 7 is 137")
         self.assertEqual([e.level for e in entries], [1, 1, 2, 2, 1, 2, 2, 2, 2])
 
+    def test_parts_hanging_numbers_and_spaced_leaders(self):
+        """Contents set with dot leaders spaced out (". . ."), the page number a piece of its own, chapter
+        numbers hanging in the margin in big type and parts with a title between the chapters."""
+        page = pdf2epub.Page(6, 480, 640)
+        dots = " . . . . . . . . . . . . . . . . . "
+
+        def line(top, *pieces, bold=False):
+            page.lines.append(pdf2epub.Line([pdf2epub.Piece(top, left, width, size + 1, size, [(text, bold, False)])
+                                             for left, width, size, text in pieces], 6))
+
+        line(71, (188, 100, 16.0, "ОГЛАВЛЕНИЕ"))
+        line(228, (99, 260, 11.0, "Предисловие" + dots), (380, 5, 11.0, "7"))
+        line(252, (99, 260, 11.0, "От автора" + dots), (375, 11, 11.0, "10"))
+        line(305, (219, 50, 16.0, "Часть I"), bold=True)
+        line(326, (210, 70, 12.0, "Начало пути"), bold=True)
+        line(344, (82, 8, 18.0, "1"), (91, 260, 11.0, "  Как читать реку по цвету воды"))
+        line(366, (99, 260, 11.0, "и по крику чаек" + dots), (375, 11, 11.0, "21"))
+        line(382, (82, 8, 18.0, "2"), (91, 260, 11.0, "  Лодка и вёсла" + dots), (375, 11, 11.0, "39"))
+        line(457, (217, 50, 16.0, "Часть II"), bold=True)
+        line(478, (91, 300, 12.0, "Пороги, мели и старые мельницы,"), bold=True)
+        line(491, (96, 290, 12.0, "которые встречаются на пути"), bold=True)
+        line(509, (82, 8, 18.0, "3"), (91, 260, 11.0, "   Первый порог" + dots), (375, 11, 11.0, "83"))
+        line(534, (82, 8, 18.0, "4"), (91, 260, 11.0, "   Ночь у мельницы" + dots), (375, 16, 11.0, "118"))
+        line(643, (239, 6, 16.0, "5"))
+        tocs = pdf2epub.find_tocs([page], 11.0)
+        self.assertEqual(len(tocs), 1)
+        self.assertEqual(tocs[0].title, "ОГЛАВЛЕНИЕ")
+        entries = tocs[0].entries
+        self.assertEqual([e.title for e in entries],
+                         ["Предисловие", "От автора", "Часть I. Начало пути",
+                          "1 Как читать реку по цвету воды и по крику чаек", "2 Лодка и вёсла",
+                          "Часть II. Пороги, мели и старые мельницы, которые встречаются на пути",
+                          "3 Первый порог", "4 Ночь у мельницы"])
+        self.assertEqual([e.part for e in entries], [False, False, True, False, False, True, False, False])
+        self.assertEqual(entries[2].html, "Часть I<br/>Начало пути", "as the book sets it")
+        self.assertEqual([e.number for e in entries], [7, 10, 21, 21, 39, 83, 83, 118],
+                         "a part leads to its first chapter's page")
+        self.assertEqual([e.level for e in entries], [1] * 8, "a chapter number in the margin is no indent")
+
+    def test_part_leads_to_its_own_page(self):
+        """A part's title in the contents has its first chapter's page number; its own page comes before."""
+        from pdf2epub import Block, Toc, TocEntry
+        part = Block("h", "Часть I<br/>НАЧАЛО ПУТИ", "Часть I НАЧАЛО ПУТИ", 1, page=20)
+        text = Block("p", "Река течёт к морю.", "Река течёт к морю.", page=20)
+        chapter = Block("h", "1 Как читать реку", "1 Как читать реку", 1, page=22)
+        toc = Toc("ОГЛАВЛЕНИЕ", [TocEntry("Часть I. Начало пути", 21, 0, 6, part=True),
+                                 TocEntry("1 Как читать реку", 21, 0, 6)], [6])
+        pdf2epub.anchor_tocs([Block("page", level=20, page=20), part, text, Block("page", level=22, page=22), chapter],
+                             [toc], 1)
+        self.assertEqual([e.anchor for e in toc.entries], [part.anchor, chapter.anchor])
+        self.assertNotEqual(part.anchor, chapter.anchor)
+
+    def test_parts_do_not_vote_for_the_page_offset(self):
+        """A part's page number in the contents is its first chapter's, not its own page."""
+        from pdf2epub import Block, Toc, TocEntry
+        blocks = [Block("h", "", "Часть I НАЧАЛО ПУТИ", 1, page=20), Block("h", "", "КАК ЧИТАТЬ РЕКУ", 2, page=22),
+                  Block("h", "", "Часть II ПОРОГИ И МЕЛИ", 1, page=82), Block("h", "", "ПЕРВЫЙ ПОРОГ", 2, page=84)]
+        toc = Toc("ОГЛАВЛЕНИЕ", [TocEntry("Часть I. Начало пути", 21, 0, 6, part=True),
+                                 TocEntry("1 Как читать реку", 21, 0, 6),
+                                 TocEntry("Часть II. Пороги и мели", 83, 0, 6, part=True),
+                                 TocEntry("3 Первый порог", 83, 0, 6)], [6])
+        self.assertEqual(pdf2epub.page_offset([], [toc], blocks), 1)
+
     def test_ordinary_text_with_numbers_is_not_contents(self):
         page = self.page(6, [(41, "В 1990 году сад занимал 12"), (41, "гектаров, а в 2000 уже 15"),
                              (41, "и рос дальше еще лет 20"), (41, "пока не достиг 30"), (41, "а потом 45")])
