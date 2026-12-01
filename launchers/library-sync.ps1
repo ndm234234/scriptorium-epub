@@ -1311,7 +1311,7 @@ function Initialize-SyncZip {
 }
 
 # True if a book path as sent is acceptable (library_sync._zip_segments): relative, "/"-separated,
-# no empty, "." or ".." segment, nothing in .sync, ends with .epub (any case)
+# no empty, "." or ".." segment, nothing in .sync, ends with .epub or .pdf (any case)
 function Test-SyncZipPath([string]$path) {
   if ([string]::IsNullOrEmpty($path)) { return $false }
   if ($path.IndexOf([char]0) -ge 0 -or $path.IndexOf([char]92) -ge 0 -or $path.IndexOf([char]58) -ge 0 -or
@@ -1322,7 +1322,8 @@ function Test-SyncZipPath([string]$path) {
         [string]::Equals($seg, '..', [StringComparison]::Ordinal)) { return $false }
   }
   if (Test-SyncPrivate ('/' + $path)) { return $false }
-  return $path.ToLowerInvariant().EndsWith('.epub', [StringComparison]::Ordinal)
+  $low = $path.ToLowerInvariant()
+  return $low.EndsWith('.epub', [StringComparison]::Ordinal) -or $low.EndsWith('.pdf', [StringComparison]::Ordinal)
 }
 
 # DOS @{ Time; Date } of a local time; before 1980 and after 2107 as in library_sync._dos_time
@@ -1368,7 +1369,8 @@ function Get-SyncZipPlan([string]$root, [string[]]$files) {
     $n = 1
     while ($used.Contains($name.ToLowerInvariant())) {
       $n++
-      $name = $seg.Substring(0, $seg.Length - 5) + ' (' + $n + ').epub'
+      $dot = $seg.LastIndexOf([char]46)
+      $name = $seg.Substring(0, $dot) + ' (' + $n + ')' + $seg.Substring($dot)
     }
     [void]$used.Add($name.ToLowerInvariant())
     $dos = Get-SyncDosTime $local

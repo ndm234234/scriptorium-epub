@@ -199,7 +199,14 @@ Scans `FOLDER` (default: `Out` in the current folder) recursively and writes:
   launchers (from `launchers/`), with `library_sync.py` and `library-sync.ps1`, the code
   behind accounts and sync (below), and `signin.html`, the network library's sign-in page.
 
-EPUB files are only read. Keep `.index/` next to `index.html` when moving the catalog.
+EPUB and PDF files are only read. Keep `.index/` next to `index.html` when moving the catalog.
+
+**PDF beside EPUB.** A PDF in the same folder and with the same name as an EPUB
+(`Jane Doe - A Quiet Harbour.epub` + `Jane Doe - A Quiet Harbour.pdf`, case aside) is the same
+book in another format: one card, read in EPUB, both files offered for download. A PDF with no
+EPUB is a book of its own: its author and title come from an `Author - Title` file name, its cover
+is its first page (drawn by `pdftoppm` from poppler, if installed), and it has no **Read** button,
+only **Save PDF** (the cover opens it in the browser's own viewer). Folders starting with `.` are skipped.
 
 ### Catalog features
 
@@ -210,7 +217,10 @@ EPUB files are only read. Keep `.index/` next to `index.html` when moving the ca
   files missing from the book are skipped. Transparent PNG covers are put on white.
   Many books mark a tiny cover (e.g. 126×200) and keep the same picture full size elsewhere
   (usually on the first page): then the big copy is used, so covers stay sharp on the book's page.
-- Title, authors, series, year, publisher, file size.
+- Title, authors, series, year, publisher, file size, and the book's formats: small **EPUB** and
+  **PDF** labels on the card and on the book's page (each label saves its file). On the book's page
+  a book in both formats has two save buttons, **EPUB** and **PDF**; a folder's ZIP holds both
+  files. The offline app keeps only EPUBs on the device.
 - The app's theme, shared with the reader: **Auto** (the system's light or dark, following it
   as it changes) · light · sepia · dark. The button next to the library's name cycles them and
   shows the choice: an "A" in a circle, a sun, a warm sun, a moon (turning from one to the next,

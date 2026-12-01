@@ -608,7 +608,7 @@ def _zip_segments(path):
     segments = path.split("/")
     if any(seg in ("", ".", "..") for seg in segments):
         return None
-    if is_private("/" + path) or not path.lower().endswith(".epub"):
+    if is_private("/" + path) or not path.lower().endswith((".epub", ".pdf")):
         return None
     return segments
 
@@ -635,7 +635,8 @@ def zip_plan(root, files):
         n = 1
         while name.lower() in used:
             n += 1
-            name = "%s (%d).epub" % (segments[-1][:-5], n)
+            dot = segments[-1].rfind(".")   # .epub or .pdf: the same as the PowerShell twin, even for ".pdf"
+            name = "%s (%d)%s" % (segments[-1][:dot], n, segments[-1][dot:])
         used.add(name.lower())
         t, d = _dos_time(st.st_mtime_ns)
         entries.append({"path": full, "name": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns,

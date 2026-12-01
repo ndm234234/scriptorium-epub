@@ -24,6 +24,7 @@ function canon(url) {
 }
 
 const isBook = u => /\.epub$/i.test(u.pathname);
+const isPdf = u => /\.pdf$/i.test(u.pathname);   // a download from the library, never kept on the device
 const isFresh = u => /(\/|\.html|\.webmanifest|\/library\.json)$/i.test(u.pathname);
 
 self.addEventListener("fetch", e => {
@@ -32,7 +33,7 @@ self.addEventListener("fetch", e => {
   const u = new URL(req.url);
   if (u.origin !== location.origin || u.pathname.startsWith("/__")) return;
   const scope = new URL(self.registration.scope);
-  if (!u.pathname.startsWith(scope.pathname)) return;
+  if (!u.pathname.startsWith(scope.pathname) || isPdf(u)) return;
   if (isBook(u)) e.respondWith(book(req));
   else if (isFresh(u) || req.mode === "navigate") e.respondWith(networkFirst(req));
   else e.respondWith(cacheFirst(req));

@@ -20,7 +20,7 @@ $store = New-SyncStore $root
 $types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8';
             '.css' = 'text/css'; '.json' = 'application/json'; '.jpg' = 'image/jpeg';
             '.jpeg' = 'image/jpeg'; '.png' = 'image/png'; '.gif' = 'image/gif';
-            '.epub' = 'application/epub+zip'; '.woff2' = 'font/woff2'; '.svg' = 'image/svg+xml'; '.webmanifest' = 'application/manifest+json' }
+            '.epub' = 'application/epub+zip'; '.pdf' = 'application/pdf'; '.woff2' = 'font/woff2'; '.svg' = 'image/svg+xml'; '.webmanifest' = 'application/manifest+json' }
 
 function Send($res, [byte[]]$bytes, $type) {
   $res.ContentType = $type

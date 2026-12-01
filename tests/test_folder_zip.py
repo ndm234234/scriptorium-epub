@@ -62,6 +62,17 @@ def test_same_names_get_numbers(tmp_path):
     assert [e["name"] for e in plan["entries"]] == ["Same Name.epub", "same name (2).epub", "Same Name (3).epub"]
 
 
+def test_pdf_beside_the_epub(tmp_path):
+    files = ["a/Same Name.epub", "a/Same Name.pdf", "b/Same Name.PDF", "c/.pdf", "d/.pdf"]
+    for f in files:
+        book(tmp_path, f, f.encode())
+    plan, out = build(tmp_path, files)
+    names = ["Same Name.epub", "Same Name.pdf", "Same Name (2).PDF", ".pdf", " (2).pdf"]
+    assert [e["name"] for e in plan["entries"]] == names
+    z = zipfile.ZipFile(io.BytesIO(out))
+    assert [z.read(n) for n in names] == [f.encode() for f in files]
+
+
 def test_missing_books_are_listed(tmp_path):
     book(tmp_path, "a.epub", b"hi")
     plan, out = build(tmp_path, ["a.epub", "x/Gone.epub"])

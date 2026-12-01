@@ -12,7 +12,10 @@ Written files:  FOLDER/index.html, small cover copies in  FOLDER/.index/covers/
 the reader in  FOLDER/.index/reader/, the "Open Library" launchers (with library_sync.py and
 library-sync.ps1, the account/sync store) and sw.js (offline app) in  FOLDER/
 (they open the catalog through a tiny local web server, so books open with a click).
-EPUB files are only read, never modified.
+A PDF next to an EPUB with the same name (Book.epub + Book.pdf) is the same book in another
+format: the catalog offers it for download beside the EPUB. A PDF with no EPUB is listed on its own
+(download only; its cover is its first page, drawn by pdftoppm if it is installed).
+EPUB and PDF files are only read, never modified.
 Pillow (optional) is used to shrink covers; without it covers are copied as is.
 """
 
@@ -24,7 +27,9 @@ import json
 import posixpath
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
@@ -275,6 +280,46 @@ def read_book(path: Path, root: Path, covers_dir: Path, used: set[str]) -> dict:
     return book
 
 
+def file_link(path: Path, root: Path) -> dict:
+    """The catalog's way to a file: its path from the library folder, URL and size."""
+    rel = path.relative_to(root).as_posix()
+    return {"file": rel, "href": "/".join(urllib.parse.quote(p) for p in rel.split("/")),
+            "size": path.stat().st_size}
+
+
+def pdf_first_page(path: Path) -> bytes | None:
+    """The first page of a PDF as a JPEG (pdftoppm, from poppler), or None without it or on any trouble."""
+    if not shutil.which("pdftoppm"):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "page"
+        try:
+            subprocess.run(["pdftoppm", "-jpeg", "-singlefile", "-f", "1", "-l", "1",
+                            "-scale-to", str(max(THUMB_SIZE)), str(path), str(out)],
+                           check=True, capture_output=True, timeout=60)
+            return out.with_suffix(".jpg").read_bytes()
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+
+def read_pdf(path: Path, root: Path, covers_dir: Path, used: set[str]) -> dict:
+    """A PDF with no EPUB beside it: a book with only a download. "Author - Title" names give both."""
+    author, sep, title = path.stem.partition(" - ")
+    if not (sep and author.strip() and title.strip()):
+        author, title = "", path.stem
+    link = file_link(path, root)
+    return {**link, "id": link["file"], "added": int(path.stat().st_mtime),
+            "title": title.strip(), "authors": [author.strip()] if author.strip() else [],
+            "series": "", "seriesIndex": "", "year": "", "publisher": "", "language": "",
+            "description": "", "cover": save_cover(pdf_first_page(path), covers_dir, used),
+            "error": "", "epub": False, "pdf": link}
+
+
+def is_hidden(path: Path, root: Path) -> bool:
+    """In a folder of the library's own (.index, .sync, any name starting with a dot)."""
+    return any(part.startswith(".") for part in path.relative_to(root).parent.parts)
+
+
 # ---------------------------------------------------------------- HTML page
 
 PAGE = r"""<!DOCTYPE html>
@@ -292,7 +337,7 @@ PAGE = r"""<!DOCTYPE html>
 <style>
   :root {
     --bg: #f7f7f5; --surface: #ffffff; --surface-2: #efeeeb; --text: #18181b; --muted: #6b6b74;
-    --line: rgba(0,0,0,.09); --accent: #3563e9; --accent-soft: rgba(53,99,233,.1); --ring: rgba(53,99,233,.35);
+    --line: rgba(0,0,0,.09); --accent: #3563e9; --accent-soft: rgba(53,99,233,.1); --ring: rgba(53,99,233,.35); --pdf: #c2410c; --pdf-soft: rgba(194,65,12,.1);
     --header: rgba(247,247,245,.78); --danger: #d93636; --fav: #f2a900; --fav-soft: rgba(242,169,0,.16);
     --shadow-cover: 0 1px 2px rgba(0,0,0,.08), 0 8px 18px -8px rgba(0,0,0,.28);
     --shadow-hover: 0 2px 4px rgba(0,0,0,.08), 0 18px 34px -12px rgba(0,0,0,.4);
@@ -301,12 +346,12 @@ PAGE = r"""<!DOCTYPE html>
   /* the app's theme (reader/theme.js sets data-theme: light, sepia or dark; Auto is the system's) */
   :root[data-theme=sepia] {
     --bg: #f4ecd8; --surface: #f9f3e3; --surface-2: #ebe1c8; --text: #3b2f1e; --muted: #6f604a;
-    --line: rgba(59,47,30,.13); --accent: #a0522d; --accent-soft: rgba(160,82,45,.12); --ring: rgba(160,82,45,.35);
+    --line: rgba(59,47,30,.13); --accent: #a0522d; --accent-soft: rgba(160,82,45,.12); --ring: rgba(160,82,45,.35); --pdf: #c2410c; --pdf-soft: rgba(194,65,12,.1);
     --header: rgba(244,236,216,.78); --danger: #b3261e;
   }
   :root[data-theme=dark] {
     --bg: #111113; --surface: #1b1b1e; --surface-2: #26262a; --text: #f2f2f4; --muted: #a0a0a8;
-    --line: rgba(255,255,255,.09); --accent: #7ea2ff; --accent-soft: rgba(126,162,255,.15);
+    --line: rgba(255,255,255,.09); --accent: #7ea2ff; --accent-soft: rgba(126,162,255,.15); --pdf: #fb923c; --pdf-soft: rgba(251,146,60,.15);
     --ring: rgba(126,162,255,.4); --header: rgba(17,17,19,.75); --danger: #ff6b6b; --fav: #ffc83d; --fav-soft: rgba(255,200,61,.18);
     --shadow-cover: 0 1px 2px rgba(0,0,0,.5), 0 8px 18px -8px rgba(0,0,0,.8);
     --shadow-hover: 0 2px 4px rgba(0,0,0,.5), 0 18px 34px -12px rgba(0,0,0,.9);
@@ -451,7 +496,7 @@ PAGE = r"""<!DOCTYPE html>
          color: var(--muted); cursor: pointer; text-decoration: none; }
   .act .ic { width: 16px; height: 16px; }
   .act:hover { background: var(--surface-2); color: var(--text); }
-  .act.go + .act { margin-left: auto; }   /* the star, Share and Save stand together on the right */
+  .act.go + .act, .actions > .act:first-child { margin-left: auto; }   /* the star, Share and Save stand together on the right */
   /* Read: always visible under the cover, so a tap on the phone goes straight into the book */
   .act.go { padding: 0 12px 0 10px; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
   .act.go:hover { color: #fff; background: var(--accent); }
@@ -491,6 +536,15 @@ PAGE = r"""<!DOCTYPE html>
   .dtitle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   .dbody .authors { font-size: 17px; white-space: normal; }
   .dbody .meta { margin-top: 6px; font-size: 13px; }
+  /* The book's formats: EPUB (read here) and PDF (a download), each a small label that saves its file */
+  .fmts { display: inline-flex; gap: 4px; vertical-align: 1px; }
+  .meta .fmts { margin-left: 6px; }
+  .fmt { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
+         letter-spacing: .04em; line-height: 14px; text-decoration: none; color: var(--accent);
+         background: var(--accent-soft); }
+  .fmt.pdf { color: var(--pdf); background: var(--pdf-soft); }
+  .fmt:hover { filter: brightness(.9); }
+  .dbody .fmt { font-size: 11px; padding: 2px 7px; }
   .dfav[aria-pressed=true] .ic { color: var(--fav); fill: var(--fav); stroke: var(--fav); }
   .dact .short { display: none; }
   @media (max-width: 640px) { .dact .short { display: inline; } }
@@ -502,6 +556,7 @@ PAGE = r"""<!DOCTYPE html>
          font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid var(--line);
          background: var(--surface); color: var(--text); transition: background .15s, transform .15s, box-shadow .15s; }
   .btn:hover { background: var(--surface-2); }
+  .btn.fsave { padding: 0 16px; }   /* EPUB and PDF: two short buttons side by side */
   .btn:disabled { opacity: .65; cursor: default; background: var(--surface); }
   .btn.primary { border: 0; color: #fff; background: linear-gradient(135deg, #5b8cff, #3563e9);
          box-shadow: 0 8px 20px -8px rgba(53,99,233,.7); }
@@ -521,8 +576,11 @@ PAGE = r"""<!DOCTYPE html>
     .dact { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
             background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; z-index: 2; }
     .dact .btn.primary { flex: 1; justify-content: center; }
-    .dact .btn { padding: 0 11px; }   /* up to six: Read, Folders, the star, Share, offline, Save */
+    .dact .btn { padding: 0 11px; }   /* up to seven: Read, Folders, the star, Share, offline, EPUB, PDF */
     .dact { gap: 6px; }
+    .dact .fsave { padding: 0 9px; }   /* a format's Save is its name alone here */
+    .dact .fsave .ic { display: none; }
+    .dact:has(> :nth-child(7)) .btn.primary .lbl { display: none; }   /* all seven: Read is its icon */
     .dact .long { display: none; }
     .dtext { margin-top: 0; border-top: 0; padding-top: 0; }
     .dfolders { margin-bottom: 16px; }   /* the text follows at once here (the buttons are pinned below) */
@@ -918,10 +976,12 @@ const readerUrl = b => "__READER__#book=" + encodeURIComponent("../../" + b.href
 async function saveAs(e, href, fileName) {
   if (!window.showSaveFilePicker || location.protocol === "file:") return;
   e.preventDefault();
+  const pdf = /\.pdf$/i.test(fileName);
   let handle;
   try {
     handle = await showSaveFilePicker({ suggestedName: fileName,
-      types: [{ description: "EPUB book", accept: { "application/epub+zip": [".epub"] } }] });
+      types: [pdf ? { description: "PDF book", accept: { "application/pdf": [".pdf"] } }
+                  : { description: "EPUB book", accept: { "application/epub+zip": [".epub"] } }] });
   } catch (err) {
     // Dialog not available here: plain download instead
     if (err.name !== "AbortError") Object.assign(document.createElement("a"), { href, download: fileName }).click();
@@ -951,13 +1011,26 @@ function authorLinks(b) {
 
 const metaLine = b => [b.series && `${b.series}${b.seriesIndex ? " #" + b.seriesIndex : ""}`,
                        b.year, b.publisher, fmtSize(b.size)].filter(Boolean).join(" · ");
+const metaBox = b => el("div", { class: "meta" }, metaLine(b), formatTags(b));
 
+// The book's files: the EPUB (read here) and a PDF of the same book beside it; a PDF alone is a book too
+const formats = b => [b.epub && { kind: "EPUB", href: b.href, file: b.file, size: b.size },
+                      b.pdf && { kind: "PDF", ...b.pdf }].filter(Boolean);
+// What the book's cover and title open with a modifier key: the reader, or the PDF in the browser
+const openUrl = b => b.epub ? readerUrl(b) : b.pdf.href;
+
+// f: one of formats(b); without f the book's first file
 function saveLink(b, props, ...children) {
-  const fileName = b.file.split("/").pop();
-  const a = el("a", { href: b.href, download: fileName, title: "Save the EPUB file: " + fileName, ...props }, ...children);
-  a.addEventListener("click", e => saveAs(e, b.href, fileName));
+  const f = props.format || formats(b)[0], fileName = f.file.split("/").pop();
+  const { format, ...rest } = props;
+  const a = el("a", { href: f.href, download: fileName, title: `Save the ${f.kind} file: ${fileName}`, ...rest }, ...children);
+  a.addEventListener("click", e => saveAs(e, f.href, fileName));
   return a;
 }
+
+// The format labels (EPUB, PDF); each saves its file
+const formatTags = b => el("span", { class: "fmts" }, ...formats(b).map(f =>
+  saveLink(b, { format: f, class: "fmt " + f.kind.toLowerCase(), "aria-label": `Save ${f.kind} (${fmtSize(f.size)})` }, f.kind)));
 
 // Book page: shown first for books with a description; "Read" then opens the reader.
 // The cover flies from its place on the shelf to the left, the text slides in from the right;
@@ -1029,16 +1102,24 @@ function hideDetail() { detail.hidden = true; detail.replaceChildren(); detail.s
 function openDetail(b, animate = true) {
   if (flight) endFlight(flight);   // e.g. a click on another book while one is still opening
   current = b;
-  const read = el("a", { class: "btn primary", href: readerUrl(b), "aria-label": "Read" }, icon("read"), el("span", { class: "lbl" }, "Read"));
+  // Read for an EPUB; a PDF alone opens in the browser's own viewer instead
+  const read = b.epub ? el("a", { class: "btn primary", href: readerUrl(b), "aria-label": "Read" }, icon("read"), el("span", { class: "lbl" }, "Read"))
+                      : saveLink(b, { class: "btn primary", "aria-label": "Save PDF" }, icon("download"), el("span", { class: "lbl" }, "Save PDF"));
+  // Save: one button per format when there are two (with its name), else the one Save as before
+  const fs = formats(b), saves = fs.length > 1
+    ? fs.map(f => saveLink(b, { format: f, class: "btn fsave", "aria-label": `Save ${f.kind} (${fmtSize(f.size)})` }, icon("download"), f.kind))
+    : b.epub ? [offline ? saveLink(b, { class: "btn", "aria-label": "Save the file" }, icon("download"))
+                        : saveLink(b, { class: "btn", "aria-label": "Save" }, icon("download"), el("span", { class: "lbl" }, "Save"))]
+    : [];
   const body = el("div", { class: "dbody" },
     el("h3", {}, el("button", { class: "dtitle", type: "button", title: "Copy the title", on: () => copyTitle(b.title) }, b.title)),
     authorLinks(b),
-    el("div", { class: "meta" }, metaLine(b)), pageFolders(shelves(), b),
-    el("div", { class: "dact" }, read, folderButton(b), FAV ? pageStar(b) : null, shareButton(b, "btn", "pageShare"), ...(offline ? [offline.bookButton(b), saveLink(b, { class: "btn", "aria-label": "Save the file" }, icon("download"))]
-                                           : [saveLink(b, { class: "btn", "aria-label": "Save" }, icon("download"), el("span", { class: "lbl" }, "Save"))])),
+    metaBox(b), pageFolders(shelves(), b),
+    el("div", { class: "dact" }, read, folderButton(b), FAV ? pageStar(b) : null, shareButton(b, "btn", "pageShare"),
+       offline && b.epub ? offline.bookButton(b) : null, ...saves),
     b.description ? el("div", { class: "dtext" }, b.description)
                   : el("div", { class: "dtext none" }, "This book has no description."));
-  const cover = el("a", { class: "dcover", href: readerUrl(b), title: "Read in the browser" }, coverArt(b));
+  const cover = el("a", { class: "dcover", href: openUrl(b), title: b.epub ? "Read in the browser" : "Open the PDF in the browser" }, coverArt(b));
   detail.replaceChildren(el("div", { class: "dbg" }),
     el("button", { class: "dback", type: "button", title: "Back to the catalog (Esc)", on: requestClose }, icon("back"), "Catalog"),
     el("div", { class: "dwrap" }, cover, body));
@@ -1121,22 +1202,22 @@ function starButton(b) {
     } }, icon("star"));
 }
 function card(b) {
-  const cover = el("a", { class: "cover", href: readerUrl(b), title: "About the book" },
+  const cover = el("a", { class: "cover", href: openUrl(b), title: "About the book" },
                    b.cover ? el("img", { src: b.cover, alt: "", loading: "lazy" }) : placeholder(b));
   cover.addEventListener("click", bookClick(b));
   const shelf = el("div", { class: "shelf" }, cover);
-  if (offline) shelf.append(el("button", { class: "where", type: "button",
+  if (offline && b.epub) shelf.append(el("button", { class: "where", type: "button",
     on: e => { e.preventDefault(); e.stopPropagation(); offline.toggleBook(b); } }, icon("cloud"), icon("device")));
-  const title = el("a", { class: "title", href: readerUrl(b), title: b.title }, b.title);
+  const title = el("a", { class: "title", href: openUrl(b), title: b.title }, b.title);
   title.addEventListener("click", bookClick(b));
   const actions = el("div", { class: "actions" },
-    el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")),
+    b.epub ? el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")) : null,
     FAV ? starButton(b) : null,
     shareButton(b, "act share"),
     saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download")));
-  return el("article", { class: "book" + (offline ? offline.marks(b) : ""), "data-key": b.href }, shelf,
+  return el("article", { class: "book" + (offline && b.epub ? offline.marks(b) : ""), "data-key": b.href }, shelf,
     el("div", { class: "info" }, title, authorLinks(b),
-      el("div", { class: "meta" }, metaLine(b)), cardFolders(b),
+      metaBox(b), cardFolders(b),
       b.error ? el("div", { class: "err" }, "⚠ " + b.error) : null, actions));
 }
 
@@ -1566,7 +1647,7 @@ $("folderMenu").addEventListener("click", e => {
   if (id === FAV && ["rename", "delete", "yes"].includes(act.dataset.act)) return;
   if (act.dataset.act === "rename") menuName("Rename", menuFolderName() || "", "Save");
   else if (act.dataset.act === "zip") {
-    const name = menuFolderName(), files = folderBooks(shelves(), { id }).map(b => b.file);
+    const name = menuFolderName(), files = folderBooks(shelves(), { id }).flatMap(b => formats(b).map(f => f.file));
     closeMenu();
     if (files.length) postZip(name, files);
   } else if (act.dataset.act === "delete") {
@@ -1647,6 +1728,7 @@ const offline = (() => {
   if (!inApp || !("serviceWorker" in navigator) || !("caches" in window) || !isSecureContext ||
       !/^https?:$/.test(location.protocol)) return null;
   const SHELL = "epublib-shell", BOOKS = "epublib-books", STATE = "epubLibrary:offline";
+  const ebooks = books.filter(b => b.epub);   // a PDF is a download, never kept here
   const root = new URL(".", location.href);
   const SYNC = { cache: "no-store", headers: { "x-lib-sync": "1" } };   // sw.js lets these through
   // The same address however its letters are encoded (the same rule as in sw.js)
@@ -1751,14 +1833,14 @@ const offline = (() => {
   }
 
   function show() {
-    const here = books.filter(b => onDevice.has(bookUrl(b)));
-    $("offStat").textContent = `${here.length} of ${books.length} books · ` +
+    const here = ebooks.filter(b => onDevice.has(bookUrl(b)));
+    $("offStat").textContent = `${here.length} of ${ebooks.length} books · ` +
       fmtSize(here.reduce((n, b) => n + b.size, 0));
     $("offLabel").textContent = progress && progress.total
-      ? `${progress.done} / ${progress.total}` : `${here.length} / ${books.length}`;
-    $("offBtn").title = `Offline: books on this device ${here.length} of ${books.length}`;
+      ? `${progress.done} / ${progress.total}` : `${here.length} / ${ebooks.length}`;
+    $("offBtn").title = `Offline: books on this device ${here.length} of ${ebooks.length}`;
     $("offBtn").classList.toggle("busy", !!(progress && progress.total));
-    $("offBtn").classList.toggle("all", here.length === books.length);
+    $("offBtn").classList.toggle("all", here.length === ebooks.length);
     $("offBarWrap").hidden = !(progress && progress.total);
     if (progress && progress.total) $("offBar").style.width = (100 * progress.done / progress.total) + "%";
     $("offInfo").textContent =
@@ -1766,13 +1848,13 @@ const offline = (() => {
       !online ? "No connection to the library: changes will be checked when it is back." :
       noRoom ? "The device has no room for more books." :
       st.mode === "opened" ? "A book is kept after it is opened. Books removed or changed in the library are deleted here." :
-      here.length === books.length ? "All books are on this device. New ones are downloaded, removed ones deleted." : "";
+      here.length === ebooks.length ? "All books are on this device. New ones are downloaded, removed ones deleted." : "";
     for (const r of document.getElementsByName("offMode")) r.checked = r.value === st.mode;
     $("offClear").hidden = !here.length;
     pageButtons.forEach(b => b.isConnected ? b._label() : pageButtons.delete(b));
     for (const c of document.querySelectorAll(".book[data-key]")) {
       const b = byHref.get(c.dataset.key);
-      if (!b) continue;
+      if (!b || !b.epub) continue;
       const url = bookUrl(b);
       c.classList.toggle("away", away(b));
       c.classList.toggle("here", onDevice.has(url));
@@ -2221,7 +2303,8 @@ def write_library_list(root: Path, books: list[dict], build: str) -> None:
         "build": build,
         "shell": [{"url": "/".join(urllib.parse.quote(p) for p in f.relative_to(root).parts),
                    "hash": hashlib.sha1(f.read_bytes()).hexdigest()[:16]} for f in shell],
-        "books": [{"href": b["href"], "size": b["size"], "mtime": b["added"]} for b in books],
+        # only EPUBs: the app keeps books to read; a PDF is a download
+        "books": [{"href": b["href"], "size": b["size"], "mtime": b["added"]} for b in books if b["epub"]],
     }
     (root / INDEX_DIR / "library.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
 
@@ -2250,10 +2333,13 @@ def build_index(folder: Path, title: str | None = None) -> int:
         return 1
 
     files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".epub")
-    if not files:
-        print(f"📭 No epub files found in {root}")
+    # PDFs by folder and name: one beside an EPUB of the same name goes with it, the rest stand alone
+    pdfs = {(p.parent, p.stem.casefold()): p for p in sorted(root.rglob("*"), reverse=True)
+            if p.is_file() and p.suffix.lower() == ".pdf" and not is_hidden(p, root)}
+    if not files and not pdfs:
+        print(f"📭 No epub or pdf files found in {root}")
         return 0
-    print(f"📚 Found {len(files)} epub file(s) in {root}")
+    print(f"📚 Found {len(files)} epub and {len(pdfs)} pdf file(s) in {root}")
     if Image is None:
         print("ℹ️  Pillow not installed: covers are copied at full size (pip install pillow)")
 
@@ -2283,6 +2369,15 @@ def build_index(folder: Path, title: str | None = None) -> int:
                     "year": "", "publisher": "", "language": "", "description": "",
                     "cover": "", "error": f"can't read metadata: {e}"}
             errors.append(f"{rel}  —  {e}")
+        pdf = pdfs.pop((path.parent, path.stem.casefold()), None)
+        book["epub"], book["pdf"] = True, file_link(pdf, root) if pdf else None
+        if not book["cover"]:
+            no_cover += 1
+        books.append(book)
+    for n, path in enumerate(sorted(pdfs.values()), 1):
+        if show_progress:
+            print(f"\r\033[K⏳ [pdf {n}/{len(pdfs)}] {path.name}", end="", flush=True)
+        book = read_pdf(path, root, covers_dir, used_covers)
         if not book["cover"]:
             no_cover += 1
         books.append(book)
@@ -2303,7 +2398,8 @@ def build_index(folder: Path, title: str | None = None) -> int:
         print(f"\n❌ Errors ({len(errors)}) — listed in the catalog without metadata:")
         for i, e in enumerate(errors, 1):
             print(f"  [{i}/{len(errors)}] {e}")
-    print(f"\n✨ Done:  📖 books {len(books)}  ·  🖼  with cover {len(books) - no_cover}"
+    with_pdf = sum(1 for b in books if b["pdf"])
+    print(f"\n✨ Done:  📖 books {len(books)} (with pdf {with_pdf})  ·  🖼  with cover {len(books) - no_cover}"
           f"  ·  ❌ errors {len(errors)}")
     covers_kb = sum(f.stat().st_size for f in covers_dir.iterdir()) / 1024
     print(f"📄 {out}  ({out.stat().st_size / 1024:.0f} KB)")
