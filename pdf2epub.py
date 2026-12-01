@@ -674,7 +674,8 @@ class Block:
     anchor: str = ""    # id, when the contents link here
     items: list = field(default_factory=list)   # list: html of each item
     rows: list = field(default_factory=list)    # table: html of each cell, row by row
-    align: str = ""     # p, h: "right" when the book prints it at the right (a signature, a title page)
+    align: str = ""     # p, h: "right" or "center" when the book prints it so (a signature, a title page)
+    new_page: bool = False   # p, h: starts a page of its own (the first one of a title page)
 
 
 def runs_html(runs: list) -> str:
@@ -912,11 +913,13 @@ body { margin: 0 4%; line-height: 1.45; }
 p { margin: 0; text-indent: 1.3em; text-align: justify;
     -webkit-hyphens: auto; hyphens: auto; adobe-hyphenate: auto; }
 p.right { text-align: right; text-indent: 0; }
+p.center { text-align: center; text-indent: 0; }
+.newpage { page-break-before: always; -webkit-column-break-before: always; }
 h1.right, h2.right, h3.right { text-align: right; }
 math[display="block"] { display: block; margin: 0.6em auto; }
 span.tex { font-family: monospace; font-size: 0.9em; }
 h1, h2, h3 { text-align: center; line-height: 1.25; margin: 1.6em 0 0.9em; page-break-after: avoid; }
-h1 { font-size: 1.5em; page-break-before: always; }
+h1 { font-size: 1.5em; page-break-before: always; -webkit-column-break-before: always; }
 h2 { font-size: 1.2em; }
 div.figure { text-align: center; margin: 1em 0; page-break-inside: avoid; }
 div.figure img { max-width: 100%; max-height: 95vh; }
@@ -1057,8 +1060,9 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
                 hid += 1
                 b.anchor = f"h{hid}"
             id_attr = f' id="{b.anchor}"' if b.anchor else ""
+            names = " ".join(n for n in (b.align, "newpage" if b.new_page else "") if n)
+            cls = f' class="{names}"' if names else ""
             if b.kind == "p":
-                cls = f' class="{b.align}"' if b.align else ""
                 parts.append(f"<p{id_attr}{cls}>{b.html}</p>")
             elif b.kind == "endnote":
                 parts.append(f'<div class="endnote" epub:type="endnote"{id_attr}><p>{b.html}</p></div>')
@@ -1066,7 +1070,6 @@ def write_epub(out: Path, title: str, author: str, lang: str, chapters: list[Cha
                 parts.append(f'<aside epub:type="footnote" class="note"{id_attr}><p>{b.html}</p></aside>')
             elif b.kind == "h":
                 tag = "h1" if b.level == 1 else "h2" if b.level == 2 else "h3"
-                cls = f' class="{b.align}"' if b.align else ""
                 parts.append(f"<{tag}{id_attr}{cls}>{b.html}</{tag}>")
                 toc.append((b.level, b.text, f"{ch.file}#{b.anchor}"))
             elif b.kind == "img":

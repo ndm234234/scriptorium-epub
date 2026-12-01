@@ -175,6 +175,9 @@ def place_tocs(blocks: list[Block], layer_tocs: list) -> list:
 
 RIGHT_INDENT = 0.2     # a paragraph or heading whose lines end at the column's right edge, one of them
                        # starting this far in, is set right
+CENTRE_SLACK = 0.6     # body sizes: how far a centred line's middle may be from the text's middle
+CENTRE_SHORT = 2       # body sizes: one line of a centred paragraph is this far in from both sides,
+CENTRE_STEP = 0.7      # or two of its lines differ this much on both sides
 
 
 def _words(text: str) -> list[str]:
@@ -353,9 +356,10 @@ def writing_lines(here: list[Block], page, pdf: Path, tmp: Path, cache: dict, lo
     return ruled.place(here, found, owners, page.height, page.number)
 
 
-def align_right(blocks: list[Block], pages: list, body: float) -> None:
-    """Paragraphs the book prints at the right (a signature under a quote, a date under a letter):
-    Marker gives them as ordinary paragraphs, the PDF text layer still knows where their lines are."""
+def align_paragraphs(blocks: list[Block], pages: list, body: float) -> None:
+    """Paragraphs the book prints at the right (a signature under a quote, a date under a letter) or
+    in the middle (a title page, a dedication, an imprint): Marker gives them as ordinary paragraphs,
+    the PDF text layer still knows where their lines are."""
     words = _words
     by_page = {p.number: p for p in pages}
     for number, page in by_page.items():
@@ -363,7 +367,9 @@ def align_right(blocks: list[Block], pages: list, body: float) -> None:
         paras = [b for b in blocks if b.kind in ("p", "h") and b.page == number]
         if not lines or not paras:
             continue
-        left, right = base.column_edges(page, (min(l.left for l in lines), max(l.right for l in lines)))
+        low, high = min(l.left for l in lines), max(l.right for l in lines)
+        middle = (low + high) / 2
+        left, right = base.column_edges(page, (low, high))
         width = right - left
         if width <= 0:
             continue
@@ -371,10 +377,38 @@ def align_right(blocks: list[Block], pages: list, body: float) -> None:
         for i, own in _owners(lines, paras).items():
             if sum(len(base._compact(l.text)) for l in own) < 0.6 * len(letters[i]):
                 continue                        # most of the paragraph is not found: don't guess
+            # every line has its middle at the page's, and one of them is well short of both sides or two
+            # differ on both sides alike (a justified paragraph's lines are full: only its first line
+            # starts further in, only its last one ends sooner)
+            if all(abs((l.left + l.right) / 2 - middle) <= CENTRE_SLACK * body for l in own) \
+                    and (any(l.left - low >= CENTRE_SHORT * body and high - l.right >= CENTRE_SHORT * body
+                             for l in own)
+                         or any(abs(a.left - b.left) >= CENTRE_STEP * body and abs(a.right - b.right) >= CENTRE_STEP * body
+                                and (a.left - b.left) * (a.right - b.right) < 0 for a, b in zip(own, own[1:]))):
+                paras[i].align = "center"
             # every line ends at the right edge and one starts well in (a justified paragraph's lines
             # start at the left edge; a centred one's short lines don't reach the right edge)
-            if all(abs(l.right - right) <= body for l in own) and any(l.left - left >= RIGHT_INDENT * width for l in own):
+            elif all(abs(l.right - right) <= body for l in own) and any(l.left - left >= RIGHT_INDENT * width for l in own):
                 paras[i].align = "right"
+            # a signature under centred lines: past the middle, ending at the widest of them (the
+            # column's edge, taken from the full lines, is not the text's edge on such a page)
+            elif all(l.left > middle and high - l.right <= body for l in own):
+                paras[i].align = "right"
+
+
+def front_page_breaks(blocks: list[Block]) -> None:
+    """A title page, a dedication, an imprint each start a page of their own, as in the book: among the
+    first pages, a page all of whose text is set in the middle or at the right (or is headings), and the
+    page after it."""
+    by_page: dict[int, list[Block]] = {}
+    for b in blocks:
+        if b.kind in ("p", "h") and 0 < b.page <= FRONT_PAGES:
+            by_page.setdefault(b.page, []).append(b)
+    shown = {n for n, here in by_page.items()
+             if all(b.kind == "h" or b.align for b in here) and any(b.align for b in here)}
+    for n, here in by_page.items():
+        if n in shown or n - 1 in shown:
+            here[0].new_page = True
 
 
 MATH = re.compile(r'<math( display="block")?>(.*?)</math>', re.S)
@@ -912,7 +946,8 @@ def _assemble(pdf, out, title, author, lang, numbers, pages, pictures, body, off
             blocks += here
         if len(ruled_cache) != ruled_known:
             _write(ruled_file, json.dumps(ruled_cache))
-        align_right(blocks, pages, body)
+        align_paragraphs(blocks, pages, body)
+        front_page_breaks(blocks)
         blocks, notes = take_footnotes(blocks)
         blocks = join_pages(blocks)
         place_footnotes(blocks, notes)

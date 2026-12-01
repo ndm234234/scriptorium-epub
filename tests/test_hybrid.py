@@ -666,7 +666,7 @@ class BookPartsTest(unittest.TestCase):
         self.assertEqual([e.title for e in tocs[0].entries], ["ПРЕДИСЛОВИЕ", "Как читать", "ВВЕДЕНИЕ", "Почва"])
 
 
-class RightAlignedTest(unittest.TestCase):
+class AlignmentTest(unittest.TestCase):
     @staticmethod
     def page(rows):
         """A page of lines (left, right, text), 11 pt, one under another."""
@@ -692,7 +692,7 @@ class RightAlignedTest(unittest.TestCase):
                      "— Мила Фенвик, руководитель группы по аналитике рисков банк Тихие Реки", page=16)
         after = Block("p", "Книги ...", "Книги по искусственному интеллекту обычно представляют собой либо "
                       "рукописи для специалистов.", page=16)
-        hy.align_right([Block("page", level=16, page=16), quote, sign, after], [page], 11.0)
+        hy.align_paragraphs([Block("page", level=16, page=16), quote, sign, after], [page], 11.0)
         self.assertEqual([quote.align, sign.align, after.align], ["", "right", ""])
 
     def test_title_page_set_at_the_right(self):
@@ -707,7 +707,7 @@ class RightAlignedTest(unittest.TestCase):
         head = Block("h", "<b>Тихие реки</b>", "Тихие реки", 1, page=16)
         sub = Block("p", "<i>...</i>", "Как вода находит дорогу через камни и почему она всегда права", page=16)
         author = Block("p", "<i>Мила Фенвик</i>", "Мила Фенвик", page=16)
-        hy.align_right([head, sub, author], [page], 11.0)
+        hy.align_paragraphs([head, sub, author], [page], 11.0)
         self.assertEqual([head.align, sub.align, author.align], ["right", "right", "right"])
 
     def test_justified_paragraph_is_not_right(self):
@@ -718,14 +718,93 @@ class RightAlignedTest(unittest.TestCase):
         b = Block("p", "...", "Рынки технологий подобны реке, где отдельные участки движутся быстрее других. "
                   "Хала сделала математику увлекательной для всех, и это видно на каждой странице этой "
                   "большой и полезной книги.", page=16)
-        hy.align_right([b], [page], 11.0)
+        hy.align_paragraphs([b], [page], 11.0)
         self.assertEqual(b.align, "")
+
+    def test_dedication_page_centred_with_signatures_at_the_right(self):
+        """A dedication: centred lines, each signature ending a little past the widest of them."""
+        from pdf2epub import Block
+        page = self.page([(75, 408, "Старому маяку на мысе Ветров, который светил нам в долгие зимы"),
+                          (185, 297, "и ни разу не погас."),
+                          (326, 402, "Мила Фенвик"),
+                          (99, 386, "Лодочнику Тимофею, научившему меня читать реку"),
+                          (109, 373, "по цвету воды и по крику чаек."),
+                          (301, 402, "Хала Нельсон")])
+        first = Block("p", "...", "Старому маяку на мысе Ветров, который светил нам в долгие зимы "
+                      "и ни разу не погас.", page=16)
+        sign1 = Block("p", "<i>Мила Фенвик</i>", "Мила Фенвик", page=16)
+        second = Block("p", "...", "Лодочнику Тимофею, научившему меня читать реку по цвету воды "
+                       "и по крику чаек.", page=16)
+        sign2 = Block("p", "<i>Хала Нельсон</i>", "Хала Нельсон", page=16)
+        hy.align_paragraphs([first, sign1, second, sign2], [page], 11.0)
+        self.assertEqual([first.align, sign1.align, second.align, sign2.align],
+                         ["center", "right", "center", "right"])
+
+    def test_title_page_centred(self):
+        from pdf2epub import Block
+        page = self.page([(150, 365, "ТИХИЕ РЕКИ"),
+                          (184, 328, "Как вода находит дорогу"),
+                          (120, 389, "через камни, пороги и старые мельницы"),
+                          (201, 312, "Мила Фенвик"),
+                          (207, 303, "Северная Пристань"),
+                          (228, 284, "2016")])
+        head = Block("h", "ТИХИЕ РЕКИ", "ТИХИЕ РЕКИ", 1, page=16)
+        sub = Block("p", "...<br/>...", "Как вода находит дорогу через камни, пороги и старые мельницы", page=16)
+        author = Block("p", "Мила Фенвик", "Мила Фенвик", page=16)
+        place = Block("p", "...<br/>2016", "Северная Пристань 2016", page=16)
+        hy.align_paragraphs([head, sub, author, place], [page], 11.0)
+        self.assertEqual([sub.align, author.align, place.align], ["center", "center", "center"])
+
+    def test_two_nearly_full_centred_lines(self):
+        """A subtitle under a wide title: both its lines short by a little on both sides."""
+        from pdf2epub import Block
+        page = self.page([(99, 389, "ТИХИЕ РЕКИ И СТАРЫЕ МЕЛЬНИЦЫ"),
+                          (98, 386, "Как вода находит дорогу через камни"),
+                          (107, 375, "и почему она всегда бывает права")])
+        sub = Block("p", "...<br/>...", "Как вода находит дорогу через камни и почему она всегда бывает права",
+                    page=16)
+        hy.align_paragraphs([sub], [page], 11.0)
+        self.assertEqual(sub.align, "center")
+
+    def test_paragraph_with_first_line_indent_is_not_centred(self):
+        from pdf2epub import Block
+        page = self.page([(55, 440, "Рынки технологий подобны реке, где отдельные участки движутся"),
+                          (40, 440, "быстрее других. Хала сделала математику увлекательной для всех,"),
+                          (40, 300, "и это видно на каждой странице."),
+                          (57, 420, "Короткий абзац из одной строки, почти во всю ширину.")])
+        a = Block("p", "...", "Рынки технологий подобны реке, где отдельные участки движутся быстрее других. "
+                  "Хала сделала математику увлекательной для всех, и это видно на каждой странице.", page=16)
+        b = Block("p", "...", "Короткий абзац из одной строки, почти во всю ширину.", page=16)
+        hy.align_paragraphs([a, b], [page], 11.0)
+        self.assertEqual([a.align, b.align], ["", ""])
 
     def test_no_text_layer_changes_nothing(self):
         from pdf2epub import Block, Page
         b = Block("p", "Текст", "Текст", page=1)
-        hy.align_right([b], [Page(1, 480, 640)], 11.0)
+        hy.align_paragraphs([b], [Page(1, 480, 640)], 11.0)
         self.assertEqual(b.align, "")
+
+
+class FrontPageBreaksTest(unittest.TestCase):
+    def test_title_pages_each_on_a_page_of_their_own(self):
+        from pdf2epub import Block
+        P = lambda n: Block("page", level=n, page=n)
+        dedication = Block("p", "Маяку.", "Маяку.", page=2, align="center")
+        sign = Block("p", "Мила Фенвик", "Мила Фенвик", page=2, align="right")
+        title = Block("h", "ТИХИЕ РЕКИ", "ТИХИЕ РЕКИ", 1, page=3)
+        place = Block("p", "Северная Пристань", "Северная Пристань", page=3, align="center")
+        imprint = Block("p", "УДК 159.0", "УДК 159.0", page=4)
+        note = Block("p", "Аннотация.", "Аннотация.", page=4)
+        preface = Block("h", "Предисловие", "Предисловие", 1, page=5)
+        text = Block("p", "Текст.", "Текст.", page=5)
+        more = Block("p", "Ещё абзац.", "Ещё абзац.", page=6)
+        later = Block("p", "Подпись", "Подпись", page=hy.FRONT_PAGES + 1, align="center")
+        hy.front_page_breaks([P(2), dedication, sign, P(3), title, place, P(4), imprint, note,
+                              P(5), preface, text, P(6), more, P(hy.FRONT_PAGES + 1), later])
+        self.assertEqual([b.new_page for b in (dedication, sign, title, place, imprint, note, preface, text, more, later)],
+                         [True, False, True, False, True, False, False, False, False, False],
+                         "a title page, a dedication and the page after them start a page; "
+                         "the preface's own pages and the body of the book don't")
 
 
 class PageSpanTest(unittest.TestCase):

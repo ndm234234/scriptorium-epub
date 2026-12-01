@@ -57,6 +57,19 @@ class EpubTest(unittest.TestCase):
         pages, _ = write([Block("h", "Тихие реки", "Тихие реки", 1, align="right"), Block("p", "Текст.", "Текст.")])
         self.assertRegex(pages, r'<h1 id="[^"]+" class="right">Тихие реки</h1>')
 
+    def test_new_page(self):
+        import pdf2epub
+        pages, _ = write([Block("p", "Маяку на мысе Ветров.", "Маяку на мысе Ветров.", align="center"),
+                          Block("p", "Северная Пристань", "Северная Пристань", align="center", new_page=True),
+                          Block("h", "Тихие реки", "Тихие реки", 2, new_page=True)])
+        self.assertIn('<p class="center newpage">Северная Пристань</p>', pages)
+        self.assertRegex(pages, r'<h2 id="[^"]+" class="newpage">Тихие реки</h2>')
+        for rule in (re.search(r"\n\.newpage \{([^}]*)\}", pdf2epub.CSS).group(1),
+                     re.search(r"\nh1 \{([^}]*)\}", pdf2epub.CSS).group(1)):
+            # e-book readers break pages; a reader laying the chapter out in columns (epub.js in a
+            # browser) breaks only on a column break, written after the page one
+            self.assertRegex(rule, r"page-break-before: always;\s*-webkit-column-break-before: always")
+
     def test_generator_meta(self):
         _, opf = write([Block("p", "Текст", "Текст", page=1)])
         self.assertIn('<meta name="generator" content="pdf2epub hybrid"/>', opf)
