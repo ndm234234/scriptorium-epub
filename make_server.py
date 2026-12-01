@@ -748,6 +748,7 @@ PAGE = r"""<!DOCTYPE html>
   <symbol id="i-read" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.4L12 17.5l-5.8 3.1 1.1-6.4L2.6 9.6l6.5-.9Z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
   <symbol id="i-device" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
@@ -1019,10 +1020,18 @@ const formats = b => [b.epub && { kind: "EPUB", href: b.href, file: b.file, size
 // What the book's cover and title open with a modifier key: the reader, or the PDF in the browser
 const openUrl = b => b.epub ? readerUrl(b) : b.pdf.href;
 
-// f: one of formats(b); without f the book's first file
+// A PDF opens in a new tab, in the browser's own viewer (the right button's "Save link as…" saves it);
+// an EPUB is saved. fileVerb / fileIcon say which.
+const fileVerb = f => f.kind === "PDF" ? "Open" : "Save";
+const fileIcon = f => icon(f.kind === "PDF" ? "open" : "download");
+
+// The link to one file of the book. props.format: one of formats(b); without it the book's first file
 function saveLink(b, props, ...children) {
   const f = props.format || formats(b)[0], fileName = f.file.split("/").pop();
   const { format, ...rest } = props;
+  if (f.kind === "PDF")
+    return el("a", { href: f.href, target: "_blank", rel: "noopener",
+                     title: `Open the PDF in a new tab (right button: Save link as…): ${fileName}`, ...rest }, ...children);
   const a = el("a", { href: f.href, download: fileName, title: `Save the ${f.kind} file: ${fileName}`, ...rest }, ...children);
   a.addEventListener("click", e => saveAs(e, f.href, fileName));
   return a;
@@ -1030,7 +1039,7 @@ function saveLink(b, props, ...children) {
 
 // The format labels (EPUB, PDF); each saves its file
 const formatTags = b => el("span", { class: "fmts" }, ...formats(b).map(f =>
-  saveLink(b, { format: f, class: "fmt " + f.kind.toLowerCase(), "aria-label": `Save ${f.kind} (${fmtSize(f.size)})` }, f.kind)));
+  saveLink(b, { format: f, class: "fmt " + f.kind.toLowerCase(), "aria-label": `${fileVerb(f)} ${f.kind} (${fmtSize(f.size)})` }, f.kind)));
 
 // Book page: shown first for books with a description; "Read" then opens the reader.
 // The cover flies from its place on the shelf to the left, the text slides in from the right;
@@ -1104,10 +1113,10 @@ function openDetail(b, animate = true) {
   current = b;
   // Read for an EPUB; a PDF alone opens in the browser's own viewer instead
   const read = b.epub ? el("a", { class: "btn primary", href: readerUrl(b), "aria-label": "Read" }, icon("read"), el("span", { class: "lbl" }, "Read"))
-                      : saveLink(b, { class: "btn primary", "aria-label": "Save PDF" }, icon("download"), el("span", { class: "lbl" }, "Save PDF"));
+                      : saveLink(b, { class: "btn primary", "aria-label": "Open PDF" }, icon("open"), el("span", { class: "lbl" }, "Open PDF"));
   // Save: one button per format when there are two (with its name), else the one Save as before
   const fs = formats(b), saves = fs.length > 1
-    ? fs.map(f => saveLink(b, { format: f, class: "btn fsave", "aria-label": `Save ${f.kind} (${fmtSize(f.size)})` }, icon("download"), f.kind))
+    ? fs.map(f => saveLink(b, { format: f, class: "btn fsave", "aria-label": `${fileVerb(f)} ${f.kind} (${fmtSize(f.size)})` }, fileIcon(f), f.kind))
     : b.epub ? [offline ? saveLink(b, { class: "btn", "aria-label": "Save the file" }, icon("download"))
                         : saveLink(b, { class: "btn", "aria-label": "Save" }, icon("download"), el("span", { class: "lbl" }, "Save"))]
     : [];
@@ -1119,7 +1128,8 @@ function openDetail(b, animate = true) {
        offline && b.epub ? offline.bookButton(b) : null, ...saves),
     b.description ? el("div", { class: "dtext" }, b.description)
                   : el("div", { class: "dtext none" }, "This book has no description."));
-  const cover = el("a", { class: "dcover", href: openUrl(b), title: b.epub ? "Read in the browser" : "Open the PDF in the browser" }, coverArt(b));
+  const cover = el("a", { class: "dcover", href: openUrl(b), ...(b.epub ? { title: "Read in the browser" }
+                                                                       : { title: "Open the PDF in a new tab", target: "_blank", rel: "noopener" }) }, coverArt(b));
   detail.replaceChildren(el("div", { class: "dbg" }),
     el("button", { class: "dback", type: "button", title: "Back to the catalog (Esc)", on: requestClose }, icon("back"), "Catalog"),
     el("div", { class: "dwrap" }, cover, body));
@@ -1214,7 +1224,8 @@ function card(b) {
     b.epub ? el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")) : null,
     FAV ? starButton(b) : null,
     shareButton(b, "act share"),
-    saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download")));
+    b.epub ? saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download"))
+           : saveLink(b, { class: "act save", "aria-label": "Open PDF" }, icon("open")));
   return el("article", { class: "book" + (offline && b.epub ? offline.marks(b) : ""), "data-key": b.href }, shelf,
     el("div", { class: "info" }, title, authorLinks(b),
       metaBox(b), cardFolders(b),

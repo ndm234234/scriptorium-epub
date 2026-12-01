@@ -206,7 +206,7 @@ EPUB and PDF files are only read. Keep `.index/` next to `index.html` when movin
 book in another format: one card, read in EPUB, both files offered for download. A PDF with no
 EPUB is a book of its own: its author and title come from an `Author - Title` file name, its cover
 is its first page (drawn by `pdftoppm` from poppler, if installed), and it has no **Read** button,
-only **Save PDF** (the cover opens it in the browser's own viewer). Folders starting with `.` are skipped.
+only **Open PDF** (it and the cover open the PDF in a new tab, in the browser's own viewer). Folders starting with `.` are skipped.
 
 ### Catalog features
 
@@ -218,8 +218,8 @@ only **Save PDF** (the cover opens it in the browser's own viewer). Folders star
   Many books mark a tiny cover (e.g. 126×200) and keep the same picture full size elsewhere
   (usually on the first page): then the big copy is used, so covers stay sharp on the book's page.
 - Title, authors, series, year, publisher, file size, and the book's formats: small **EPUB** and
-  **PDF** labels on the card and on the book's page (each label saves its file). On the book's page
-  a book in both formats has two save buttons, **EPUB** and **PDF**; a folder's ZIP holds both
+  **PDF** labels on the card and on the book's page (a click on EPUB saves the file; a click on PDF opens it in a new tab, and the right button's **Save link as…** saves it). On the book's page
+  a book in both formats has two buttons, **EPUB** (save) and **PDF** (open in a new tab); a folder's ZIP holds both
   files. The offline app keeps only EPUBs on the device.
 - The app's theme, shared with the reader: **Auto** (the system's light or dark, following it
   as it changes) · light · sepia · dark. The button next to the library's name cycles them and
