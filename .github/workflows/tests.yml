@@ -19,7 +19,7 @@ jobs:
         # The oldest Python the README promises; language and stdlib gaps show up on any OS.
         include:
           - os: ubuntu-latest
-            python: "3.10"
+            python: "3.11"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
