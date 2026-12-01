@@ -422,6 +422,8 @@ class MarkerRunTest(unittest.TestCase):
         self.assertEqual(env["SURYA_STOP_STRINGS"], "<|im_end|>", "a loop stops at the model's end mark")
         self.assertEqual(env["SURYA_INFERENCE_KEEP_ALIVE"], "true", "the model is loaded once for the book")
         self.assertEqual(env["LLAMA_CPP_EXTRA_ARGS"], f"-t {eng.llama_threads()}")
+        self.assertEqual(env["SURYA_INFERENCE_TIMEOUT_SECONDS"], str(eng.TIMEOUT_REQUEST),
+                         "a busy processor must not cut a page off and have it read again hotter")
         self.assertEqual(set(pages), {4, 5})
         img = re.search(r'src="([^"]+)"', pages[5]).group(1)
         self.assertTrue(Path(img).is_file(), img)
@@ -452,6 +454,12 @@ class MarkerRunTest(unittest.TestCase):
             raise subprocess.TimeoutExpired(args, kw["timeout"])
         with self.assertRaises(eng.MarkerError):
             eng.run_marker(self.engine, self.pdf, "accurate", [0], self.dir / "work", runner=runner)
+
+    def test_marker_outlasts_one_request(self):
+        """A run Marker is stopped in before Surya's request ends loses its pages for nothing."""
+        for n in (1, 8):
+            self.assertGreater(eng.marker_timeout(n), eng.TIMEOUT_REQUEST + eng.TIMEOUT_START)
+        self.assertGreaterEqual(eng.TIMEOUT_REQUEST, 1800, "Surya's 600 s was reached on a busy machine")
 
     def test_run_marker_error(self):
         runner, _ = self.fake_marker(code=1)

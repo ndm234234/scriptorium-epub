@@ -428,7 +428,16 @@ def latex_to_mathml(engine: Engine, formulas: list[tuple[str, bool]], runner=sub
 # ---------------------------------------------------------------- running Marker
 
 TIMEOUT_START = 1800    # s: loading (on the first run also downloading) the models
-TIMEOUT_PAGE = 600      # s per page; accurate normally needs about 120
+TIMEOUT_PAGE = 1800     # s per page; accurate normally needs about 120
+# s one request to llama.cpp may take. Surya's own 600 was reached on a processor busy with
+# other work, and Surya then asked again at a higher temperature: a different, worse reading.
+# A slow machine only reads slower; this is there for a server that hangs.
+TIMEOUT_REQUEST = 3600
+
+
+def marker_timeout(pages: int) -> int:
+    """Seconds one Marker run on that many pages may take: always more than one request."""
+    return TIMEOUT_START + TIMEOUT_REQUEST + TIMEOUT_PAGE * pages
 
 
 class MarkerError(Exception):
@@ -493,9 +502,10 @@ def run_marker(engine: Engine, pdf: Path, mode: str, pages: list[int], out_dir: 
         # llama.cpp takes every processor thread by default, while Marker works on the same ones
         # and some cores may be slow ones: half of them read twice as fast (same text)
         env.setdefault("LLAMA_CPP_EXTRA_ARGS", f"-t {llama_threads()}")
+        env.setdefault("SURYA_INFERENCE_TIMEOUT_SECONDS", str(TIMEOUT_REQUEST))
         try:
             res = runner([str(a) for a in args], env=env, capture_output=True, check=False,
-                         timeout=TIMEOUT_START + TIMEOUT_PAGE * len(pages))
+                         timeout=marker_timeout(len(pages)))
         except subprocess.TimeoutExpired:
             raise MarkerError(f"Marker {mode} took too long on pages {pages}") from None
         found = sorted((tmp / "out").glob("*/*.html"))
