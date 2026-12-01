@@ -284,7 +284,9 @@ def _on_pictures(witness: list[Tok], acc: list[Tok], pictures: list[int], covere
     labels of a diagram, or a formula, which fast and the text layer read as (junk) words."""
     if not pictures or not witness:
         return set()
-    to_w = align(acc, witness)
+    # a lone digit or letter (a subscript, an index) also turns up in the junk a witness reads off a
+    # formula; matched there it would put the formula's place inside the junk
+    to_w = {i: j for i, j in align(acc, witness).items() if len(acc[i].word) > 1 and not acc[i].word.isdigit()}
     out = set()
     for k in pictures:
         before = next((to_w[i] for i in range(k - 1, -1, -1) if i in to_w), -1)
@@ -398,6 +400,7 @@ def merge_page(acc_html: str, fast_html: str, layer_text: str, digital: bool) ->
         if not idx or len(missing) >= 0.6 * len(idx):
             continue                    # absent as a whole: put back below as a block
         for s_, e_ in _runs(len(fast), fast_cov):
+            e_ = min(e_, idx[-1] + 1)       # the run goes on into the next block: that one is its own
             if s_ not in idx or e_ - s_ < RETRY_MISSING_RUN:
                 continue
             run = fast[s_:e_]

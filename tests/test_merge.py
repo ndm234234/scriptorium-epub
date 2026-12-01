@@ -267,6 +267,22 @@ class SpliceTest(unittest.TestCase):
         self.assertEqual(r.inserted_blocks, 0)
         self.assertFalse(needs_retry(r))
 
+    def test_formula_after_a_subscript_is_not_put_back_as_junk(self):
+        """A caption ends in a subscript (игрока<sub>1</sub>) and a formula block follows. Fast reads
+        "игрока1" and the formula as junk words with a 1 among them; that lone 1 must not anchor the
+        formula's place, or the junk comes back in the caption and as a paragraph of its own."""
+        caption = "<p><b>Рис. 7.4.</b> Ход яблони садовника<sub>1</sub></p>"
+        formula = '<p><math display="block">\\max \\min \\{y_1 + 4y_3, 3y_1 - y_2\\}</math></p>'
+        after = "<p><b>Переформулировка задачи о саде:</b></p>"
+        acc = f'<p><img src="tree.jpeg"></p>{caption}{formula}{after}'
+        fast = ("<p>Рис. 7.4. Ход яблони садовника1</p><p>max min ( + 4/3, 3 1 - y2 + 25)</p>"
+                "<p>Переформулировка задачи о саде:</p>")
+        r = merge_page(acc, fast, "", digital=False)
+        self.assertNotIn("max min (", r.html)
+        self.assertNotIn("4 3 3", r.html)
+        self.assertIn(caption, r.html)
+        self.assertEqual(r.inserted_blocks, 0)
+
     def test_text_away_from_a_picture_is_still_put_back(self):
         p1 = "Первый абзац рассказывает о том, как яблони растут и цветут."
         p2 = "Второй абзац пропал у точного режима целиком, хотя он важен."
