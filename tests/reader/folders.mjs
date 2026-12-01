@@ -268,7 +268,7 @@ await seeded(d, { e1: folder("Empty one", []), f1: folder("To read", [id(1)]) })
 await tapChip(d, "e1");
 try { await d.waitFor("!!document.querySelector('#list .empty')", 3000); } catch {}
 const empty = await d.eval("(e => e ? e.textContent.trim() : null)(document.querySelector('#list .empty'))");
-ok(empty === "No books here yet. Open a book and choose Folders to add it.", `empty folder: says how to add books (${empty})`);
+ok(empty === "No books here yet. Tap the folder button under a cover to add a book here.", `empty folder: says how to add books (${empty})`);
 ok(await count(d) === "0 books in Empty one", `empty folder: count (${await count(d)})`);
 
 // a folder deleted while open (another device): back to All books
@@ -563,7 +563,7 @@ const typeName = async (d, name, button = "") => {
   await sleep(300);
 };
 const menuErr = d => d.eval("(e => e && e.offsetParent ? e.textContent.trim() : '')(document.getElementById('folderMenuErr'))");
-const EMPTY = "No books here yet. Open a book and choose Folders to add it.";
+const EMPTY = "No books here yet. Tap the folder button under a cover to add a book here.";
 const emptyText = d => d.eval("(e => e ? e.textContent.trim() : null)(document.querySelector('#list .empty'))");
 {
   const p = await launch({ width: 390, height: 844, touch: true });

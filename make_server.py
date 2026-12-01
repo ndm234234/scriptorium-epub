@@ -504,11 +504,20 @@ PAGE = r"""<!DOCTYPE html>
     .act { height: 34px; }
     .act.go { flex: 1; justify-content: center; padding: 0 10px 0 8px; }
     .actions { gap: 2px; }
-    .act:not(.go) { padding: 0 5px; }   /* Read and three icons fit a phone's half-width card */
+    .act:not(.go) { padding: 0 5px; }   /* Read and four icons fit a phone's half-width card */
   }
   @media (max-width: 374px) {   /* the narrowest phones: Read is its book icon alone (card and book page) */
     .act.go .lbl, .dact .lbl { display: none; }
   }
+  /* Read, the star, Folders (and Share, Save) in a narrow card: tighter buttons, then Read is its icon alone */
+  .actions { container: acts / inline-size; }
+  @container acts (max-width: 230px) {
+    .actions { gap: 2px; }
+    .act:not(.go) { padding: 0 5px; }
+    .act.go { padding: 0 10px 0 8px; }
+  }
+  @container acts (max-width: 194px) { .act.go:has(~ .share) .lbl { display: none; } }
+  @container acts (max-width: 158px) { .act.go .lbl { display: none; } }
   .err { color: var(--danger); font-size: 12px; }
 
   /* Book page: the cover flies from the shelf to the left, the description slides in on the right */
@@ -1223,6 +1232,7 @@ function card(b) {
   const actions = el("div", { class: "actions" },
     b.epub ? el("a", { class: "act go", href: readerUrl(b), title: "Read in the browser" }, icon("read"), el("span", { class: "lbl" }, "Read")) : null,
     FAV ? starButton(b) : null,
+    cardFolderButton(b),
     shareButton(b, "act share"),
     b.epub ? saveLink(b, { class: "act save", "aria-label": "Save as…" }, icon("download"))
            : saveLink(b, { class: "act save", "aria-label": "Open PDF" }, icon("open")));
@@ -1267,7 +1277,7 @@ function renderList() {
   const list = $("list"); list.replaceChildren();
   if (open && !inside.length) {
     list.append(el("div", { class: "empty" }, icon(open.id === FAV ? "star" : "shelf"), open.id === UNFILED ? "Every book is in a folder."
-      : open.id === FAV ? "Tap the star under a cover to add a book here." : "No books here yet. Open a book and choose Folders to add it."));
+      : open.id === FAV ? "Tap the star under a cover to add a book here." : "No books here yet. Tap the folder button under a cover to add a book here."));
     return;
   }
   if (!shown.length) { list.append(el("div", { class: "empty" }, icon("search"), "Nothing found")); return; }
@@ -1453,7 +1463,7 @@ addEventListener("hashchange", () => {
 // phone a sheet from the bottom with a history step of its own (Back closes the sheet, not the page).
 const PICK_ERR = { empty: "Give the folder a name.", long: "At most 60 characters.", taken: "You already have a folder with that name." };
 const phone = matchMedia("(max-width: 640px)");
-let pickBook = null;
+let pickBook = null, pickFrom = null;   // the book the Folders box ticks for; "page" or "card": whose button opened it
 // Share: on the card and on the book page; a link is only useful to someone else on the library's
 // public (https) address
 function shareButton(b, cls, id) {
@@ -1478,6 +1488,25 @@ function folderButton(b) {
     "aria-haspopup": "dialog", "aria-controls": "folderPick", "aria-expanded": "false",
     on: e => { e.stopPropagation(); $("folderPick").hidden ? openPick(b) : closePick(); } }, icon("shelf"), el("span", { class: "long" }, "Folders"));
 }
+// the same Folders box from a card, by the button next to the star: ticks a book into folders
+// without opening its page
+function cardFolderButton(b) {
+  if (!Shelves) return null;
+  const open = !$("folderPick").hidden && pickFrom === "card" && pickBook === b;   // the list was drawn anew under the open box
+  return el("button", { class: "act fold", type: "button", title: "Folders", "aria-label": "Folders",
+    "aria-haspopup": "dialog", "aria-controls": "folderPick", "aria-expanded": String(open),
+    on: e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!$("folderPick").hidden && pickFrom === "card" && pickBook === b) closePick();
+      else openPick(b, "card");   // open for another card: the box moves to this one
+    } }, icon("shelf"));
+}
+// the button the box hangs from: the book page's Folders, or the card's (gone when the ticked-off
+// book left the open folder: the box then stays where it is)
+function pickAnchor() {
+  if (pickFrom !== "card") return $("folderBtn");
+  return document.querySelector(`#list .book[data-key="${CSS.escape(pickBook.href)}"] .act.fold`);
+}
 function pickRows() {
   const map = shelves();
   const live = liveFolders(map);
@@ -1501,32 +1530,35 @@ function pickNew(on) {
 }
 // on a computer by the button (below it, or above if there is no room); on a phone the CSS makes it a sheet
 function placePick() {
-  const p = $("folderPick"), btn = $("folderBtn");
+  const p = $("folderPick"), btn = pickAnchor();
   if (p.hidden) return;
   $("folderDim").hidden = !phone.matches;
-  if (phone.matches || !btn) { p.style.top = p.style.left = p.style.right = ""; return; }
+  if (phone.matches || (!btn && pickFrom !== "card")) { p.style.top = p.style.left = p.style.right = ""; return; }
+  if (!btn) return;
   const b = btn.getBoundingClientRect(), h = p.offsetHeight, w = p.offsetWidth;
   p.style.right = "auto";
   p.style.left = Math.max(16, Math.min(b.left, innerWidth - w - 16)) + "px";
   p.style.top = (b.bottom + 8 + h <= innerHeight - 16 || b.top - 8 - h < 16 ? b.bottom + 8 : b.top - 8 - h) + "px";
 }
-function openPick(b) {
+function openPick(b, from = "page") {
   closeOtherPops();
-  pickBook = b;
+  const was = !$("folderPick").hidden;
+  if (was && pickAnchor()) pickAnchor().setAttribute("aria-expanded", "false");
+  pickBook = b; pickFrom = from;
   pickRows();
   pickNew(false);
   $("folderPick").hidden = false;
-  if ($("folderBtn")) $("folderBtn").setAttribute("aria-expanded", "true");
+  if (pickAnchor()) pickAnchor().setAttribute("aria-expanded", "true");
   placePick();
-  if (phone.matches) history.pushState({ ...(history.state || {}), pick: 1 }, "");
+  if (phone.matches && !was) history.pushState({ ...(history.state || {}), pick: 1 }, "");
   ($("folderRows").querySelector("input") || $("folderNew")).focus({ preventScroll: true });
 }
 // back: drop the sheet's history step too (false when the browser already went Back)
 function closePick(back = true) {
   if ($("folderPick").hidden) return;
   $("folderPick").hidden = $("folderDim").hidden = true;
-  const btn = $("folderBtn");
-  if (btn) { btn.setAttribute("aria-expanded", "false"); if (current) btn.focus({ preventScroll: true }); }
+  const btn = pickAnchor(), had = $("folderPick").contains(document.activeElement) || document.activeElement === document.body;
+  if (btn) { btn.setAttribute("aria-expanded", "false"); if (pickFrom === "card" ? had : current) btn.focus({ preventScroll: true }); }
   if (back && history.state && history.state.pick) history.back();
 }
 // A folder name field (the book page's ＋ New folder, the strip's ＋, Rename): Enter or the button

@@ -25,8 +25,8 @@ nothing to install, no cloud and no subscription, and the books never leave your
 
 - **Accounts and sync:** each reader signs in once per device and finds their reading place,
   bookmarks, folders and recently opened books on every device.
-- **Folders:** group books into folders and download a folder's books as one ZIP (from the library's
-  server).
+- **Folders:** group books into folders (the folder button under every cover and on the book's page)
+  and download a folder's books as one ZIP (from the library's server).
 - **Favorites:** a star under every cover and on the book's page puts the book in Favorites, a folder
   that comes first.
 - **Share:** a button on every book and on its page sends a link that opens that book's page in the

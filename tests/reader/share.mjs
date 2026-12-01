@@ -108,14 +108,14 @@ await P.eval("history.back(); 0"); await sleep(500);
 await catalog(P, HTTPS);
 ok(await P.eval("location.protocol") === "https:", "the catalog is open over https");
 const order = await P.eval("[...document.querySelectorAll('#list .book')].map(a => [...a.querySelector('.actions').children].map(c => c.className.split(' ').filter(x => x !== 'act').join('.')).join(','))");
-ok(order.length === 4 && order.every(o => o === "go,fav,share,save"), `every card: Read, the star, Share, Save (${order[0]})`);
+ok(order.length === 4 && order.every(o => o === "go,fav,fold,share,save"), `every card: Read, the star, Folders, Share, Save (${order[0]})`);
 const fit = await P.eval("[...document.querySelectorAll('#list .book')].map(a => (r => [r.scrollWidth, r.clientWidth, Math.round(r.lastElementChild.getBoundingClientRect().right - a.getBoundingClientRect().right)])(a.querySelector('.actions')))");
-ok(fit.every(([sw, cw, out]) => sw <= cw && out <= 0), `phone: the four buttons fit in every card (${JSON.stringify(fit[0])})`);
+ok(fit.every(([sw, cw, out]) => sw <= cw && out <= 0), `phone: the five buttons fit in every card (${JSON.stringify(fit[0])})`);
 await P.shot("share-card.png");
 for (const width of [360, 320]) {   // the narrower phones
   await P.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 2, mobile: true }); await sleep(300);
   const f = await P.eval("[...document.querySelectorAll('#list .book')].map(a => (r => r.scrollWidth <= r.clientWidth && r.lastElementChild.getBoundingClientRect().right <= a.getBoundingClientRect().right)(a.querySelector('.actions')))");
-  ok(f.every(x => x), `phone ${width} px: the four buttons fit in every card`);
+  ok(f.every(x => x), `phone ${width} px: the five buttons fit in every card`);
 }
 await P.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(300);
 const attrs = await P.eval("(b => b && [b.getAttribute('aria-label'), b.title, b.tagName, b.querySelector('use') && b.querySelector('use').getAttribute('href')])(document.querySelector('#list .act.share'))");

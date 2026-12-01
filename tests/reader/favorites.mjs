@@ -26,6 +26,10 @@
 //      else the previous, else the Unfiled chip
 //  10. an empty open Favorites: its ⋯ menu takes the focus and Esc closes it; opened as file://, Favorites has no ⋯
 //   8. dark theme: a starred book's star is filled with the dark gold, an empty one is an outline
+//  12. a card's Folders button (next to the star): the same Folders box without opening the book page; on a
+//      phone a sheet (Back closes it), a new folder made there holds the book, untick and tick; on a computer
+//      a popover under the button, moved to another card's button, Esc gives the focus back; unticked inside
+//      the open folder the card leaves and the box stays
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -378,6 +382,65 @@ C.close();
   ok(await F.eval("!!document.querySelector('#folders .ffav[aria-pressed=true]')"), "file://: Favorites opens");
   ok(await F.eval("!document.querySelector('#folders .fmore')"), "file://: the open Favorites has no ⋯");
   F.close();
+}
+// ======== 12. the card's Folders button
+{
+  const foldSel = n => `(a => a && a.querySelector('.act.fold'))(${fileSel(book(n))})`;
+  const line = (x, n) => x.eval(`(a => (l => l ? l.textContent.trim() : "")(a.querySelector('.bfolders')))(${fileSel(book(n))})`);
+  const P = await launch({ width: 390, height: 844, touch: true });
+  await catalog(P);
+  const href = await P.eval("location.href");
+  const order = await P.eval(`[...${fileSel(book(2))}.querySelector('.actions').children].map(c => c.className.split(' ').filter(x => x !== 'act').join('.')).join()`);
+  ok(order === "go,fav,fold,save", `card: Read, the star, Folders, Save (${order})`);
+  ok(await P.eval(`(b => b.getAttribute('aria-label') === "Folders" && b.getAttribute('aria-expanded') === "false")(${foldSel(2)})`), "card Folders: label, not expanded");
+  await tapAt(P, foldSel(2), "the card's Folders button");
+  try { await P.waitFor(PICK, 2000); } catch {}
+  ok(await P.eval(PICK) && await P.eval("document.getElementById('detail').hidden"), "phone: the Folders sheet opens, no book page");
+  ok(await P.eval("!document.getElementById('folderDim').hidden"), "phone: a backdrop behind the sheet");
+  ok(JSON.stringify(await rows(P)) === JSON.stringify([["Favorites", false]]), `sheet: Favorites, unticked (${JSON.stringify(await rows(P))})`);
+  await tapAt(P, "document.getElementById('folderNew')", "＋ New folder"); await sleep(200);
+  await P.eval("document.getElementById('folderNewName').value = 'Shelf A'; document.getElementById('folderNewGo').click(); 0"); await sleep(300);
+  ok(JSON.stringify(await rows(P)) === JSON.stringify([["Favorites", false], ["Shelf A", true]]), `a new folder from the card holds the book (${JSON.stringify(await rows(P))})`);
+  ok(await line(P, 2) === "Shelf A", `the card's folder line: Shelf A (${await line(P, 2)})`);
+  await tapAt(P, "[...document.querySelectorAll('#folderPick label')][1]", "the Shelf A row"); await sleep(300);
+  ok(await line(P, 2) === "", "untick: the card's folder line is gone");
+  await tapAt(P, "[...document.querySelectorAll('#folderPick label')][1]", "the Shelf A row"); await sleep(300);
+  await tapAt(P, "[...document.querySelectorAll('#folderPick label')][0]", "the Favorites row"); await sleep(300);
+  ok(await line(P, 2) === "Shelf A" && await pressed(P, 2) === "true", "tick again, and Favorites: the line and the star");
+  await back(P);
+  ok(!(await P.eval(PICK)) && await P.eval("location.href") === href && await P.eval("document.getElementById('detail').hidden"), "Back closes the sheet, the catalog stays");
+  P.close();
+
+  const W = await launch({ width: 1280, height: 900, touch: false });
+  await catalog(W);
+  const clickOn = async sel => { const at = await spot(W, sel); if (at) await W.click(...at); else ok(false, `${sel} is on the screen`); await sleep(300); };
+  await clickOn(foldSel(3));
+  const near = n => W.eval(`(b => { const r = b.getBoundingClientRect(), p = document.getElementById('folderPick').getBoundingClientRect();
+    return Math.abs(p.top - r.bottom - 8) < 2 || Math.abs(r.top - 8 - p.bottom) < 2; })(${foldSel(n)})`);
+  ok(await W.eval(PICK) && await near(3) && await W.eval("document.getElementById('folderDim').hidden"), "computer: a popover by the card's button, no backdrop");
+  ok(await W.eval(`${foldSel(3)}.getAttribute('aria-expanded')`) === "true", "computer: the button is expanded");
+  await W.eval("document.getElementById('folderNew').click(); 0"); await sleep(200);
+  await W.eval("document.getElementById('folderNewName').value = 'Desk'; document.getElementById('folderNewGo').click(); 0"); await sleep(300);
+  await clickOn(foldSel(4));
+  ok(await W.eval(PICK) && await near(4) && JSON.stringify(await rows(W)) === JSON.stringify([["Favorites", false], ["Desk", false]]),
+    `another card's button: the box moves there, for that book (${JSON.stringify(await rows(W))})`);
+  ok(await W.eval(`${foldSel(3)}.getAttribute('aria-expanded') === "false" && ${foldSel(4)}.getAttribute('aria-expanded') === "true"`), "expanded moves with it");
+  await W.eval("document.querySelector('#folderPick input').focus(); 0");
+  await key(W, "Escape", "Escape", 27);
+  await sleep(200);
+  ok(!(await W.eval(PICK)) && await W.eval(`document.activeElement === ${foldSel(4)}`), "Esc closes it, the focus back on the card's button");
+  await clickOn(foldSel(4));
+  ok(await W.eval(PICK), "a second click on the same button: open");
+  await clickOn(foldSel(4));
+  ok(!(await W.eval(PICK)), "a third: closed");
+  const desk = Object.keys(await stored(W)).find(k => k !== "~fav"); await tapChip(W, desk); await sleep(300);
+  ok(await cards(W) === 1, `Desk open: book 3 (${await cards(W)})`);
+  await clickOn(foldSel(3));
+  await W.eval("[...document.querySelectorAll('#folderPick label input')][1].click(); 0"); await sleep(300);
+  ok(await cards(W) === 0 && await W.eval(PICK), "unticked inside the open folder: the card leaves, the box stays");
+  await clickOn("document.querySelector('#list .empty')");
+  ok(!(await W.eval(PICK)), "a click elsewhere closes it");
+  W.close();
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);
