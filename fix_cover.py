@@ -27,8 +27,10 @@ and every next book, no more questions) / no / cancel.
 The .epub file is changed in place.
 
 Only the package file (OPF), the first page (🖼) and the pages and mimetype file (📝) are
-edited, so the rest of the book stays the same byte for byte (plus the new picture for 🎨). The new file is checked before it replaces
-the old one, and it keeps the old file's date (the catalog sorts "recently added" by it).
+edited (plus the new picture for 🎨); every other file keeps exactly the same content. The archive
+itself is recompressed, so the .epub's size and bytes change a little even when only the OPF did.
+The new file is checked before it replaces the old one, and it keeps the old file's date (the
+catalog sorts "recently added" by it).
 """
 
 import argparse

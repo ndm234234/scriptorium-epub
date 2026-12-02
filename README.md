@@ -590,8 +590,9 @@ For each book the script:
 books untouched. `--yes` fixes all books without asking (needed when the input is not a
 terminal), `--dry-run` only prints what would be done.
 
-Only the package file (OPF) is edited, as text, so everything else in the book stays
-byte for byte; the fixed file is checked (opens, nothing lost, every listed file present,
+Only the package file (OPF), the first page and pages that are not valid XHTML are edited;
+every other file keeps exactly the same content (the archive itself is recompressed, so the
+.epub's size changes a little). The fixed file is checked (opens, nothing lost, every listed file present,
 cover found) before it replaces the old one, and keeps the old file's date. Running it
 again changes nothing. Run `make_server.py` afterwards to see the covers in the catalog.
 
