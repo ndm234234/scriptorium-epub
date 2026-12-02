@@ -583,24 +583,64 @@ def where(c: Change, have_pdf: bool) -> str:
     return " · ".join(parts)
 
 
-def print_report(old: Book, new: Book, changes: list[Change], pdf: Path | None, show_all: bool, out=None):
+def compare_files(old_path: Path, new_path: Path) -> str:
+    """How the two .epub files differ as files, apart from what the reader sees: a page written
+    differently with the same words (e.g. &nbsp; → the character itself), the archive recompressed."""
+    if old_path.read_bytes() == new_path.read_bytes():
+        return "The files are identical."
+    with zipfile.ZipFile(old_path) as zo, zipfile.ZipFile(new_path) as zn:
+        old_infos = {i.filename: i for i in zo.infolist()}
+        new_infos = {i.filename: i for i in zn.infolist()}
+        both = [n for n in old_infos if n in new_infos]
+        changed = [n for n in both if zo.read(n) != zn.read(n)]
+        repacked = [n for n in both if n not in changed
+                    and (old_infos[n].compress_type, old_infos[n].compress_size)
+                    != (new_infos[n].compress_type, new_infos[n].compress_size)]
+    only_old = [n for n in old_infos if n not in new_infos]
+    only_new = [n for n in new_infos if n not in old_infos]
+
+    def files(names):
+        shown = ", ".join(names[:5]) + (f", … and {len(names) - 5} more" if len(names) > 5 else "")
+        return f"{len(names)} file{'s' if len(names) != 1 else ''}", shown
+
+    parts = []
+    for names, what in ((changed, "inside written differently"), (only_old, "only in the old one"),
+                        (only_new, "only in the new one")):
+        if names:
+            count, shown = files(names)
+            parts.append(f"{count} {what} ({shown})")
+    if repacked:
+        n = len(repacked)
+        parts.append(f"{n}{' more' if parts else ''} file{'s' if n != 1 else ''} recompressed (same content)")
+    if not parts:
+        parts.append("the archive is packed differently (file order or dates; every file has the same content)")
+    return "The files are not identical: " + "; ".join(parts) + "."
+
+
+def print_report(old: Book, new: Book, changes: list[Change], pdf: Path | None, show_all: bool, out=None,
+                 files_note: str | None = None):
     out = out or sys.stdout
     ho, hn = health(old), health(new)
     print(f"Old: {old.path.name}", file=out)
     print(f"New: {new.path.name}", file=out)
     print(f"Pages from: {pdf}" if pdf else "Pages: no PDF with text found (give one with --pdf)", file=out)
     print("", file=out)
-    print(f"{'':34}{'old':>10}{'new':>10}", file=out)
-    print(f"{'words':34}{ho['words']:>10,}{hn['words']:>10,}", file=out)
-    print(f"{'pictures':34}{ho['pictures']:>10}{hn['pictures']:>10}", file=out)
-    print(f"{'blocks with model tokens':34}{ho['garbage']:>10}{hn['garbage']:>10}"
+    print(f"{'':34}{'old':>12}{'new':>12}", file=out)
+    print(f"{'file size, bytes':34}{old.path.stat().st_size:>12,}{new.path.stat().st_size:>12,}", file=out)
+    print(f"{'words':34}{ho['words']:>12,}{hn['words']:>12,}", file=out)
+    print(f"{'pictures':34}{ho['pictures']:>12}{hn['pictures']:>12}", file=out)
+    print(f"{'blocks with model tokens':34}{ho['garbage']:>12}{hn['garbage']:>12}"
           + ("   ⚠️" if hn["garbage"] > ho["garbage"] else ""), file=out)
-    print(f"{'paragraphs repeated nearby':34}{ho['repeats']:>10}{hn['repeats']:>10}"
+    print(f"{'paragraphs repeated nearby':34}{ho['repeats']:>12}{hn['repeats']:>12}"
           + ("   ⚠️" if hn["repeats"] > ho["repeats"] else ""), file=out)
     print("", file=out)
     if not changes:
-        print("No differences.", file=out)
+        print("No differences in the text, pictures and metadata.", file=out)
+        if files_note:
+            print(files_note, file=out)
         return
+    if files_note:
+        print(files_note, file=out)
     print("Differences:", file=out)
     for key, title in KINDS:
         n = sum(1 for c in changes if c.kind == key)
@@ -624,7 +664,8 @@ def _mark(s: str) -> str:
     return s.replace("⟦", "<mark>").replace("⟧", "</mark>")
 
 
-def write_html(path: Path, old: Book, new: Book, changes: list[Change], pdf: Path | None):
+def write_html(path: Path, old: Book, new: Book, changes: list[Change], pdf: Path | None,
+               files_note: str | None = None):
     ho, hn = health(old), health(new)
     rows = []
     for key, title in KINDS:
@@ -654,10 +695,12 @@ mark{{background:var(--mark);color:inherit}}
 @media (max-width:700px){{td{{display:block;width:auto!important}}}}
 </style></head><body>
 <h1>{html.escape(old.path.name)} → {html.escape(new.path.name)}</h1>
-<p class=meta>Words {ho['words']:,} → {hn['words']:,} · pictures {ho['pictures']} → {hn['pictures']} ·
+<p class=meta>File size {old.path.stat().st_size:,} → {new.path.stat().st_size:,} bytes ·
+words {ho['words']:,} → {hn['words']:,} · pictures {ho['pictures']} → {hn['pictures']} ·
 blocks with model tokens {ho['garbage']} → {hn['garbage']} · paragraphs repeated nearby {ho['repeats']} →
-{hn['repeats']}<br>{html.escape(f"Pages from {pdf}" if pdf else "No PDF pages")}</p>
-<p>{toc or "No differences."}</p>
+{hn['repeats']}<br>{html.escape(f"Pages from {pdf}" if pdf else "No PDF pages")}
+{"<br>" + html.escape(files_note) if files_note else ""}</p>
+<p>{toc or "No differences in the text, pictures and metadata."}</p>
 {"".join(rows)}
 </body></html>"""
     path.write_text(page, encoding="utf-8")
@@ -680,9 +723,10 @@ def main(argv=None):
     if args.pdf and pages is None:
         print(f"⚠️  No text could be read from {args.pdf} (is pdftotext installed?): no page numbers", file=sys.stderr)
     changes = compare(old, new, PageFinder(pages) if pages else None)
-    print_report(old, new, changes, pdf if pages else None, args.all)
+    files_note = compare_files(args.old, args.new)
+    print_report(old, new, changes, pdf if pages else None, args.all, files_note=files_note)
     if args.html:
-        write_html(args.html, old, new, changes, pdf if pages else None)
+        write_html(args.html, old, new, changes, pdf if pages else None, files_note)
         print(f"\nReport: {args.html}")
     return 0
 

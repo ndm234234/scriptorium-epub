@@ -147,6 +147,41 @@ class DiffTest(unittest.TestCase):
         h = d.health(book)
         self.assertEqual((h["garbage"], h["repeats"]), (1, 1))
 
+    def test_files_identical(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}</p>")
+        new = self.dir / "new.epub"
+        new.write_bytes(old.read_bytes())
+        self.assertEqual(d.compare_files(old, new), "The files are identical.")
+
+    def test_files_page_written_differently(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}&#160;</p>")
+        new = epub(self.dir, "new.epub", f"<p>{P1} </p>")
+        note = d.compare_files(old, new)
+        self.assertIn("not identical", note)
+        self.assertIn("1 file inside written differently (OEBPS/text001.xhtml)", note)
+
+    def test_files_recompressed(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}</p>")
+        new = self.dir / "new.epub"
+        with zipfile.ZipFile(old) as zin, zipfile.ZipFile(new, "w", zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                zout.writestr(info.filename, zin.read(info))
+        note = d.compare_files(old, new)
+        self.assertIn("not identical", note)
+        self.assertIn("recompressed (same content)", note)
+        self.assertNotIn("written differently", note)
+
+    def test_command_line_shows_file_sizes(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}</p>")
+        new = epub(self.dir, "new.epub", f"<p>{P1}&#160;</p>")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            d.main([str(old), str(new)])
+        text = out.getvalue()
+        self.assertRegex(text, rf"file size, bytes\s+{old.stat().st_size:,}\s+{new.stat().st_size:,}")
+        self.assertIn("No differences", text)
+        self.assertIn("written differently", text)
+
     def test_command_line(self):
         old = epub(self.dir, "old.epub", f"<p>{P1}</p><p>{JUNK}</p>")
         new = epub(self.dir, "new.epub", f"<p>{P1}</p>")

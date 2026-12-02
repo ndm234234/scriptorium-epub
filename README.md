@@ -59,7 +59,9 @@ See [Open Library launchers](#open-library-launchers) for the details.
   text missing or added, words read differently, formulas, pictures, punctuation, metadata — each
   with the PDF page it is on, so it can be checked by eye:
   `python3 epub_diff.py old.epub new.epub [--html report.html] [--all]`. The PDF is found in
-  `Pdf/` by the book's file name (or given with `--pdf`).
+  `Pdf/` by the book's file name (or given with `--pdf`). It also shows both file sizes and,
+  when the files differ but the book doesn't, why (pages written differently with the same words,
+  the archive recompressed — what `fix_cover.py` does).
 
 No dependencies besides Python (`pdf2epub.py` also needs the free
 [Poppler](https://poppler.freedesktop.org/) tools). [Pillow](https://pypi.org/project/pillow/) is optional
