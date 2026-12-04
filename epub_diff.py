@@ -2,6 +2,11 @@
 """Compare two versions of the same EPUB book (yesterday's and today's) and say what changed.
 
     python3 epub_diff.py old.epub new.epub [--pdf book.pdf] [--html report.html] [--all]
+    python3 epub_diff.py [--all]
+
+With no files given, the books are taken from Diff/ in the current folder: the older version in
+Diff/Old, the newer in Diff/New (one in each, or several paired by file name), and every report
+is also written to Diff/<book name>.html.
 
 Every change is shown with the PDF page it is on, so it can be checked by eye against the
 source. The page is found by the words around the change in the PDF's own text (pdftotext,
@@ -31,6 +36,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+DIFF_DIR = "Diff"   # run with no files: compares Diff/Old/*.epub with Diff/New/*.epub
 NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container", "opf": "http://www.idpf.org/2007/opf",
       "dc": "http://purl.org/dc/elements/1.1/"}
 
@@ -706,28 +712,78 @@ blocks with model tokens {ho['garbage']} → {hn['garbage']} · paragraphs repea
     path.write_text(page, encoding="utf-8")
 
 
+def diff_pair(old_path: Path, new_path: Path, pdf_arg: Path | None, html_path: Path | None,
+              show_all: bool) -> None:
+    old, new = read_book(old_path), read_book(new_path)
+    pdf = pdf_arg or find_pdf(old_path, new_path)
+    pages = pdf_pages(pdf) if pdf else None
+    if pdf_arg and pages is None:
+        print(f"⚠️  No text could be read from {pdf_arg} (is pdftotext installed?): no page numbers", file=sys.stderr)
+    changes = compare(old, new, PageFinder(pages) if pages else None)
+    files_note = compare_files(old_path, new_path)
+    print_report(old, new, changes, pdf if pages else None, show_all, files_note=files_note)
+    if html_path:
+        write_html(html_path, old, new, changes, pdf if pages else None, files_note)
+        print(f"\nReport: {html_path}")
+
+
+def pairs_in_folder(folder: Path) -> tuple[list[tuple[Path, Path]], list[Path], list[Path]]:
+    """The books in folder/Old and folder/New, paired: one in each is a pair whatever the names,
+    several are paired by file name. Also returns the ones left without a pair."""
+    olds = sorted((folder / "Old").glob("*.epub"))
+    news = sorted((folder / "New").glob("*.epub"))
+    if len(olds) == 1 and len(news) == 1:
+        return [(olds[0], news[0])], [], []
+    by_name = {p.name: p for p in news}
+    pairs = [(o, by_name[o.name]) for o in olds if o.name in by_name]
+    paired = {o.name for o, _ in pairs}
+    return pairs, [o for o in olds if o.name not in paired], [n for n in news if n.name not in paired]
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Compare two versions of an EPUB book; every change with its PDF page.")
-    ap.add_argument("old", type=Path, help="the older EPUB")
-    ap.add_argument("new", type=Path, help="the newer EPUB")
+    ap = argparse.ArgumentParser(
+        description="Compare two versions of an EPUB book; every change with its PDF page.",
+        epilog=f"With no files given, compares the books in {DIFF_DIR}/Old with those in {DIFF_DIR}/New "
+               f"and writes each report to {DIFF_DIR}/<book name>.html.")
+    ap.add_argument("old", type=Path, nargs="?", help="the older EPUB")
+    ap.add_argument("new", type=Path, nargs="?", help="the newer EPUB")
     ap.add_argument("--pdf", type=Path, help="the source PDF, for page numbers (default: Pdf/<book name>.pdf)")
     ap.add_argument("--html", type=Path, help="also write the report as a web page")
     ap.add_argument("--all", action="store_true", help="show every change, not the first few of each kind")
     args = ap.parse_args(argv)
+    if args.old is None:
+        return diff_folder(Path(DIFF_DIR), args, ap)
+    if args.new is None:
+        ap.error("give both the older and the newer EPUB, or none to compare the books in "
+                 f"{DIFF_DIR}/Old and {DIFF_DIR}/New")
     for p in (args.old, args.new):
         if not p.is_file():
             ap.error(f"no such file: {p}")
-    old, new = read_book(args.old), read_book(args.new)
-    pdf = args.pdf or find_pdf(args.old, args.new)
-    pages = pdf_pages(pdf) if pdf else None
-    if args.pdf and pages is None:
-        print(f"⚠️  No text could be read from {args.pdf} (is pdftotext installed?): no page numbers", file=sys.stderr)
-    changes = compare(old, new, PageFinder(pages) if pages else None)
-    files_note = compare_files(args.old, args.new)
-    print_report(old, new, changes, pdf if pages else None, args.all, files_note=files_note)
+    diff_pair(args.old, args.new, args.pdf, args.html, args.all)
+    return 0
+
+
+def diff_folder(folder: Path, args, ap) -> int:
     if args.html:
-        write_html(args.html, old, new, changes, pdf if pages else None, files_note)
-        print(f"\nReport: {args.html}")
+        ap.error(f"--html is for two files given by name: the reports from {folder} go to {folder}/")
+    for sub in ("Old", "New"):
+        (folder / sub).mkdir(parents=True, exist_ok=True)
+    pairs, only_old, only_new = pairs_in_folder(folder)
+    for side, books, other in (("Old", only_old, "New"), ("New", only_new, "Old")):
+        if books:
+            print(f"⚠️  only in {side} (no book with the same name in {other}):")
+            for b in books:
+                print(f"   {b.name}")
+    if not pairs:
+        print(f"Put the older version of a book in {folder / 'Old'} and the newer one in {folder / 'New'}"
+              " (several books: the same file name in both), then run this again.")
+        return 1
+    for i, (old_path, new_path) in enumerate(pairs):
+        if only_old or only_new or i:
+            print()
+        if len(pairs) > 1:
+            print(f"########## {new_path.name}\n")
+        diff_pair(old_path, new_path, args.pdf, folder / (new_path.stem + ".html"), args.all)
     return 0
 
 

@@ -58,8 +58,10 @@ See [Open Library launchers](#open-library-launchers) for the details.
   `pdf2epub.py` result) and lists what changed, sorted by kind — recognition garbage and loops,
   text missing or added, words read differently, formulas, pictures, punctuation, metadata — each
   with the PDF page it is on, so it can be checked by eye:
-  `python3 epub_diff.py old.epub new.epub [--html report.html] [--all]`. The PDF is found in
-  `Pdf/` by the book's file name (or given with `--pdf`). It also shows both file sizes and,
+  `python3 epub_diff.py old.epub new.epub [--html report.html] [--all]`. Or, with no file names:
+  put the older version in `Diff/Old`, the newer in `Diff/New` (several books: the same file name
+  in both) and run `python3 epub_diff.py`; each report is also written to `Diff/<book name>.html`.
+  The PDF is found in `Pdf/` by the book's file name (or given with `--pdf`). It also shows both file sizes and,
   when the files differ but the book doesn't, why (pages written differently with the same words,
   the archive recompressed — what `fix_cover.py` does).
 

@@ -194,6 +194,62 @@ class DiffTest(unittest.TestCase):
         self.assertIn("no PDF", text)
         self.assertIn("<mark>", report.read_text(encoding="utf-8"))
 
+    def run_in(self, folder: Path, argv=()):
+        out = io.StringIO()
+        with contextlib.chdir(folder), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = d.main(list(argv))
+        return code, out.getvalue()
+
+    def test_no_arguments_one_book_in_each_folder(self):
+        old_dir, new_dir = self.dir / "Diff" / "Old", self.dir / "Diff" / "New"
+        old_dir.mkdir(parents=True)
+        new_dir.mkdir()
+        epub(old_dir, "garden GPU.epub", f"<p>{P1}</p><p>{JUNK}</p>")
+        epub(new_dir, "garden.epub", f"<p>{P1}</p>")
+        code, text = self.run_in(self.dir)
+        self.assertEqual(code, 0)
+        self.assertIn("Recognition garbage (model tokens)", text)
+        report = self.dir / "Diff" / "garden.html"
+        self.assertIn("<mark>", report.read_text(encoding="utf-8"))
+        self.assertIn(str(Path("Diff") / "garden.html"), text)
+
+    def test_no_arguments_several_books_paired_by_name(self):
+        old_dir, new_dir = self.dir / "Diff" / "Old", self.dir / "Diff" / "New"
+        old_dir.mkdir(parents=True)
+        new_dir.mkdir()
+        epub(old_dir, "apples.epub", f"<p>{P1}</p>")
+        epub(new_dir, "apples.epub", f"<p>{P1}</p><p>{P2}</p>")
+        epub(old_dir, "pears.epub", f"<p>{P2}</p>")
+        epub(new_dir, "pears.epub", f"<p>{P2}</p>")
+        epub(old_dir, "plums.epub", f"<p>{P3}</p>")
+        epub(new_dir, "cherries.epub", f"<p>{P3}</p>")
+        code, text = self.run_in(self.dir)
+        self.assertEqual(code, 0)
+        self.assertTrue((self.dir / "Diff" / "apples.html").is_file())
+        self.assertTrue((self.dir / "Diff" / "pears.html").is_file())
+        self.assertFalse((self.dir / "Diff" / "cherries.html").exists())
+        self.assertIn("Text added in the new version", text)
+        self.assertRegex(text, r"only in Old.*\n.*plums\.epub")
+        self.assertRegex(text, r"only in New.*\n.*cherries\.epub")
+
+    def test_no_arguments_makes_the_folders(self):
+        code, text = self.run_in(self.dir)
+        self.assertEqual(code, 1)
+        self.assertTrue((self.dir / "Diff" / "Old").is_dir())
+        self.assertTrue((self.dir / "Diff" / "New").is_dir())
+        self.assertIn("Put the older version", text)
+
+    def test_no_arguments_empty_folders(self):
+        (self.dir / "Diff" / "Old").mkdir(parents=True)
+        (self.dir / "Diff" / "New").mkdir()
+        code, text = self.run_in(self.dir)
+        self.assertEqual(code, 1)
+        self.assertIn("Put the older version", text)
+
+    def test_one_path_is_not_enough(self):
+        with self.assertRaises(SystemExit):
+            self.run_in(self.dir, [str(self.dir / "old.epub")])
+
 
 if __name__ == "__main__":
     unittest.main()
