@@ -339,7 +339,13 @@ and [JSZip](https://stuk.github.io/jszip/) (both bundled, no internet needed). N
 - **Aa** — text settings, remembered for all books, on three tabs (*Size*, *Font*, *Layout*; it
   opens on the tab used last). On a phone or tablet it slides down from under the toolbar and takes
   at most half the screen, so the page below shows what a change does:
-  - size (also `+` / `−`);
+  - size (also `+` / `−`). It is the size of a book's main text, the same in every book: some
+    books make all their text smaller or larger themselves (`p { font-size: 80% }`), and the
+    reader evens that out. The first time a book is opened on a device, while its pages are
+    counted, the reader works out from the book's styles which size most of its text has, and
+    keeps it (`reader/fontscale.js`); until then the book shows at its own size. Footnotes,
+    quotes and headings keep the proportions the book gives them. Books that set their text in
+    pixels are left as they are;
   - font: *As in book* (under it, the font the open chapter is set in: e.g. *Times New Roman*,
     *Liberation Serif · in the book* for a font the book carries, or *default serif*), or one of
     the reading fonts that come with the reader — Literata, PT Serif, Lora, Merriweather,
@@ -831,6 +837,10 @@ FULL=1 tests/reader/run.sh "Jane Doe/Jane Doe - A Quiet Harbour.epub"   # every 
 - `bold-unit.mjs`, `bold.mjs` — *Bold word starts*: which letters get bold, every address the
   same with it as without it (made and resolved), the switch on this device only, the place and
   bookmarks kept across switching; `nav.mjs` and `scroll.mjs` run again with it on (`BOLD=1`);
+- `fontscale.mjs` — the size of a book's own text: the sizes its styles give the text, worked
+  out without showing it (specificity, `!important`, `style=""`, nesting, `@media`, sizes in px),
+  and in the reader, books made in the page: one that makes its text 80% shows it at the size
+  chosen, like one that doesn't, keeps its footnotes' proportions, and is counted only once;
 - `signin.mjs` — the network library's sign-in page (a second server with `--gate`, reached as
   `library.test`): no form on plain http, sign-in and a new account open the page asked for, a
   device signed in before gets in without the form, "Sign out" shows the sign-in page again.

@@ -352,6 +352,8 @@
 <script src="theme.js"></script>
 <!-- bold word starts (Aa → Font) -->
 <script src="bold.js"></script>
+<!-- the size of a book's own text, so the reader's size means the same in every book -->
+<script src="fontscale.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -736,6 +738,8 @@ async function openBook(data, fileName) {
   document.title = md.title || fileName;
   $("title").textContent = [md.title || fileName, md.creator].filter(Boolean).join(" — ");
 
+  bookHooks = null;   // this book's own hooks (makeRendition keeps them), with the size count's
+  startFontScale(book, bookId);
   makeRendition();
 
   const saved = store.get(bookKey);
@@ -777,7 +781,7 @@ function makeRendition() {
   for (const t of Object.keys(THEME_CSS)) rendition.themes.register(t, THEME_CSS[t]);
   rendition.themes.register("paper", { "body.paper": { color: "#000 !important", background: "#fff !important" } });
   rendition.themes.select(AppTheme.shown(prefs.theme));
-  rendition.themes.fontSize(prefs.font + "%");
+  rendition.themes.fontSize(bookFontSize());
   rendition.hooks.content.register(contents => {
     applyTypo(contents.document);
     markInk(contents.document);
@@ -948,7 +952,7 @@ function prepareLocations(b, id) {
     if (hits.length) for (const h of hits) h.a.querySelector("small").textContent =
       Math.round(book.locations.percentageFromCfi(h.cfi) * 100) + "%";
   };
-  if (loadCachedLocations(key)) return done();
+  if (loadCachedLocations(key)) { done(); return finishFontScale(b); }
   showNavLoading(true, 0);
   const timer = setInterval(() => {
     if (b !== book || locationsReady) return clearInterval(timer);
@@ -963,7 +967,41 @@ function prepareLocations(b, id) {
     if (b !== book) return;
     saveLocations(key);
     done();
+    finishFontScale(b);
   });
+}
+
+// ------------------------------------------------------------ the size of the book's own text
+
+// Some books make all their text smaller or larger themselves (p { font-size: 80% }): the reader's
+// size is divided by the size of most of the book's text (fontscale.js), so 120% is the same size
+// in every book. Worked out once per book on this device: while the positions are made, from the
+// same chapters (a hook on loading them), and kept; until then the book shows as it says.
+const SCALE_PREFIX = "epubReader:fontScale:";
+let bookScale = 1, scaleCount = null;
+const bookFontSize = () => Math.round(prefs.font * bookScale * 10) / 10 + "%";
+function startFontScale(b, id) {
+  scaleCount = null;
+  const saved = window.FontScale && store.get(SCALE_PREFIX + id);
+  bookScale = saved && saved.v === FontScale.VERSION && saved.scale > 0 ? saved.scale : 1;
+  if (!window.FontScale || saved && saved.v === FontScale.VERSION) return;
+  const count = FontScale.measure(p => b.load(p), s => b.load(s.url));
+  scaleCount = { b, id, count };
+  // not waited for: showing a chapter isn't held up by its count
+  b.spine.hooks.content.register((doc, section) => { count.chapter(doc, section); });
+}
+async function finishFontScale(b) {
+  const c = scaleCount;
+  if (!c || c.b !== b) return;
+  const scale = await c.count.result(b.spine.spineItems, () => b === book);
+  if (scale === null || b !== book || scaleCount !== c) return;
+  scaleCount = null;
+  store.set(SCALE_PREFIX + c.id, { v: FontScale.VERSION, scale });
+  if (scale === bookScale) return;
+  bookScale = scale;
+  if (!rendition) return;
+  rendition.themes.fontSize(bookFontSize());
+  if (placeShown) relayout();
 }
 
 // ------------------------------------------------------------ table of contents
@@ -2180,7 +2218,7 @@ document.addEventListener("keydown", onKey);
 function setFont(delta) {
   prefs.font = Math.min(200, Math.max(60, prefs.font + delta));
   savePrefs();
-  if (rendition) { rendition.themes.fontSize(prefs.font + "%"); relayout(); }
+  if (rendition) { rendition.themes.fontSize(bookFontSize()); relayout(); }
   showTypo();
 }
 
@@ -2431,7 +2469,7 @@ function reloadPrefs() {
   showTypo();
   if (!rendition) return;
   try {
-    rendition.themes.fontSize(prefs.font + "%");
+    rendition.themes.fontSize(bookFontSize());
     if (placeShown) { for (const c of rendition.getContents()) applyTypo(c.document); relayout(); }
   } catch {}
 }

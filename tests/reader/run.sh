@@ -57,5 +57,7 @@ node $T/book-folders.mjs $B > "$LOGS/0-book-folders.txt" 2>&1
 # the app's theme (catalog and reader), also with a library of its own, after the others likewise
 node $T/theme.mjs $B > "$LOGS/0-theme.txt" 2>&1
 node $T/pictures.mjs $B > "$LOGS/0-pictures.txt" 2>&1
+# the size of a book's own text: books made in the page, so once, not per book
+node $T/fontscale.mjs $B > "$LOGS/0-fontscale.txt" 2>&1
 cat "$LOGS"/*.txt | grep -v "^  ok"
 ! grep -q "FAIL\|Error" "$LOGS"/*.txt   # exit status: 0 when every check passed
