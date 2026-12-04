@@ -182,6 +182,34 @@ class EngineInstallTest(unittest.TestCase):
         self.assertEqual(out[1], written, "a written & stays")
         self.assertIsNone(out[2], "not XML: the formula stays LaTeX text")
 
+    def test_formulas_are_rewritten_for_the_converter(self):
+        """latex2mathml put a bracketed matrix with an index into an <msub> of four parts (the
+        numbers came out small, the brackets short) and failed on f''' (the formula stayed LaTeX)."""
+        rewrite = eng._for_converter
+        self.assertEqual(rewrite(r"\begin{pmatrix} 1 & 2 \end{pmatrix}_{2}"),
+                         r"\left(\begin{matrix} 1 & 2 \end{matrix}\right)_{2}")
+        self.assertEqual(rewrite(r"\begin{bmatrix} 1 \end{bmatrix}^T"),
+                         r"\left[\begin{matrix} 1 \end{matrix}\right]^T")
+        self.assertEqual(rewrite(r"\begin{Bmatrix}1\end{Bmatrix}"), r"\left\{\begin{matrix}1\end{matrix}\right\}")
+        self.assertEqual(rewrite(r"\begin{vmatrix}1\end{vmatrix}"), r"\left|\begin{matrix}1\end{matrix}\right|")
+        self.assertEqual(rewrite(r"\begin{Vmatrix}1\end{Vmatrix}"), r"\left\|\begin{matrix}1\end{matrix}\right\|")
+        self.assertEqual(rewrite(r"\begin{pmatrix}\begin{bmatrix}1\end{bmatrix}\end{pmatrix}"),
+                         r"\left(\begin{matrix}\left[\begin{matrix}1\end{matrix}\right]\end{matrix}\right)", "nested")
+        self.assertEqual(rewrite("f'''(x) + g''''"), r"f^{\prime\prime\prime}(x) + g^{\prime\prime\prime\prime}")
+        for same in ["f'(x) + f''(x)", r"\begin{matrix} 1 \end{matrix}", r"\begin{cases} 1 \end{cases}"]:
+            self.assertEqual(rewrite(same), same, "the converter reads these right")
+
+    def test_converter_gets_the_rewritten_formula(self):
+        import json as _json
+        seen = {}
+
+        def runner(args, **kw):
+            seen["formulas"] = _json.loads(kw["input"])
+            return subprocess.CompletedProcess(args, 0, _json.dumps(["<math>a</math>"]).encode(), b"")
+        engine = eng.Engine(Path("/e/python"), Path("/e/marker"), Path("/e/llama"))
+        self.assertEqual(eng.latex_to_mathml(engine, [("f'''", True)], runner=runner), ["<math>a</math>"])
+        self.assertEqual(seen["formulas"], [[r"f^{\prime\prime\prime}", True]])
+
     def test_failed_venv_suggests_package(self):
         engine, _, _ = self.install(runner=FakeRunner(self.root, fail_on="-m venv"))
         self.assertIsNone(engine)

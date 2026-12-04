@@ -392,6 +392,27 @@ json.dump(out, sys.stdout)
 """
 
 
+# the brackets of LaTeX's matrices in brackets: pmatrix is ( ), bmatrix [ ] and so on
+_BRACKETS = {"p": ("(", ")"), "b": ("[", "]"), "B": (r"\{", r"\}"), "v": ("|", "|"), "V": (r"\|", r"\|")}
+_MATRIX = re.compile(r"\\(begin|end)\{([pbBvV])matrix\}")
+_PRIMES = re.compile(r"'{3,}")
+
+
+def _for_converter(latex: str) -> str:
+    """The formula written so latex2mathml reads it right; what it means stays the same.
+
+    A matrix in brackets with a subscript (A = \\begin{pmatrix}…\\end{pmatrix}_{3\\times5}) came
+    out as an <msub> of four parts, the bracket, the table, the bracket and the index: readers
+    showed the numbers small and the brackets short. Written as \\left( \\begin{matrix} … \\right)
+    it is one part. Three or more primes (f''') made the converter fail with "double
+    superscripts" and the formula stayed LaTeX: written as ^{\\prime\\prime\\prime} they don't."""
+    def matrix(m):
+        left, right = _BRACKETS[m.group(2)]
+        return rf"\left{left}\begin{{matrix}}" if m.group(1) == "begin" else rf"\end{{matrix}}\right{right}"
+    latex = _MATRIX.sub(matrix, latex)
+    return _PRIMES.sub(lambda m: "^{" + r"\prime" * len(m.group(0)) + "}", latex)
+
+
 def _clean_mathml(mathml) -> str | None:
     """The converter's MathML made fit for a book, or None when it can't be.
 
@@ -415,7 +436,8 @@ def latex_to_mathml(engine: Engine, formulas: list[tuple[str, bool]], runner=sub
     if not formulas:
         return []
     try:
-        res = runner([str(engine.python), "-c", _TO_MATHML], input=json.dumps(formulas).encode(),
+        sent = [(_for_converter(latex), block) for latex, block in formulas]
+        res = runner([str(engine.python), "-c", _TO_MATHML], input=json.dumps(sent).encode(),
                      capture_output=True, check=False, timeout=600)
         out = json.loads(res.stdout) if res.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
