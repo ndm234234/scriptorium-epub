@@ -678,7 +678,9 @@ def write_html(path: Path, old: Book, new: Book, changes: list[Change], pdf: Pat
         items = [c for c in changes if c.kind == key]
         if not items:
             continue
-        rows.append(f'<h2 id="{key}">{html.escape(title)} <span>{len(items)}</span></h2><table>')
+        rows.append(f'<h2 id="{key}">{html.escape(title)} <span>{len(items)}</span></h2><table>'
+                    "<col class=w><col><col><thead><tr><th class=w>Where</th><th class=o>Old</th>"
+                    "<th class=n>New</th></tr></thead>")
         for c in items:
             rows.append(f"<tr><td class=w>{html.escape(where(c, pdf is not None))}</td>"
                         f"<td class=o>{_mark(c.old)}</td><td class=n>{_mark(c.new)}</td></tr>")
@@ -694,11 +696,18 @@ def write_html(path: Path, old: Book, new: Book, changes: list[Change], pdf: Pat
 body{{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1200px;
 padding:16px}}
 h1{{font-size:20px}} h2{{font-size:17px;margin-top:32px}} h2 span{{color:var(--muted);font-weight:400}}
-.meta{{color:var(--muted)}} table{{border-collapse:collapse;width:100%}}
+.meta{{color:var(--muted)}} table{{border-collapse:collapse;width:100%;table-layout:fixed}} col.w{{width:22%}}
 td{{border-top:1px solid var(--line);padding:8px;vertical-align:top;overflow-wrap:anywhere}}
-td.w{{width:22%;color:var(--muted);font-size:13px}} td.o{{background:var(--old)}} td.n{{background:var(--new)}}
+th{{position:sticky;top:0;padding:6px 8px;text-align:left;font-size:13px;text-transform:uppercase;
+letter-spacing:.04em;border-bottom:2px solid var(--line)}}
+th.w{{background:var(--bg);color:var(--muted)}} th.o{{background:var(--old);color:#c62828}}
+th.n{{background:var(--new);color:#2e7d32}}
+@media (prefers-color-scheme: dark){{th.o{{color:#ff8a80}} th.n{{color:#81c784}}}}
+td.w{{color:var(--muted);font-size:13px}} td.o{{background:var(--old)}} td.n{{background:var(--new)}}
 mark{{background:var(--mark);color:inherit}}
-@media (max-width:700px){{td{{display:block;width:auto!important}}}}
+@media (max-width:700px){{table{{table-layout:auto}} thead{{display:none}} td{{display:block}}
+td.o::before,td.n::before{{display:block;font-size:12px;text-transform:uppercase;color:var(--muted)}}
+td.o::before{{content:"Old"}} td.n::before{{content:"New"}}}}
 </style></head><body>
 <h1>{html.escape(old.path.name)} → {html.escape(new.path.name)}</h1>
 <p class=meta>File size {old.path.stat().st_size:,} → {new.path.stat().st_size:,} bytes ·

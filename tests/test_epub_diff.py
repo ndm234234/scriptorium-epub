@@ -194,6 +194,15 @@ class DiffTest(unittest.TestCase):
         self.assertIn("no PDF", text)
         self.assertIn("<mark>", report.read_text(encoding="utf-8"))
 
+    def test_report_columns_are_named(self):
+        old = epub(self.dir, "old.epub", f"<p>{P1}</p><p>{JUNK}</p>")
+        new = epub(self.dir, "new.epub", f"<p>{P1}</p>")
+        report = self.dir / "report.html"
+        with contextlib.redirect_stdout(io.StringIO()):
+            d.main([str(old), str(new), "--html", str(report)])
+        page = report.read_text(encoding="utf-8")
+        self.assertIn("<th class=w>Where</th><th class=o>Old</th><th class=n>New</th>", page)
+
     def run_in(self, folder: Path, argv=()):
         out = io.StringIO()
         with contextlib.chdir(folder), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
