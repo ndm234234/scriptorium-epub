@@ -181,6 +181,13 @@
   #searchPill .ic { width: 18px; height: 18px; }
   #pillCount { padding: 0 10px; }
   #pillCount { font-variant-numeric: tabular-nums; }
+  /* The page's own bookmark: a ribbon hanging over its top right corner while the page shown has one */
+  #pageMark { position: absolute; z-index: 5; top: 0; right: 74px; width: 14px; height: 26px; pointer-events: none;
+              background: var(--accent); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+              transform: translateY(-105%); transition: transform .2s ease-out; }
+  #pageMark.on { transform: none; }
+  @media (max-width: 600px) { #pageMark { right: 14px; width: 12px; height: 22px; } }
+  @media (prefers-reduced-motion: reduce) { #pageMark { transition: none; } }
   /* Bookmarks panel (right side) */
   #marks { position: absolute; z-index: 10; top: 0; right: 0; bottom: 0; width: min(380px, 92vw);
            background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
@@ -399,6 +406,7 @@
   <button id="prev" class="side" title="Previous page (←)" aria-label="Previous page" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
   <div id="viewer"></div>
   <button id="next" class="side" title="Next page (→)" aria-label="Next page" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button>
+  <div id="pageMark" aria-hidden="true"></div>
   <nav id="toc"></nav>
   <aside id="search">
     <form id="searchBar">
@@ -2011,6 +2019,7 @@ function updateMarkUi() {
   const loc = here();
   const onPage = marksOnPage(loc);
   $("markBtn").classList.toggle("on", onPage.length > 0);
+  $("pageMark").classList.toggle("on", onPage.length > 0);   // seen while reading, the bars hidden
   $("marksBtn").disabled = !marks.length;   // the list opens only when there is something in it
   $("markBtn").title = onPage.length ? "Remove bookmark from this page (M)" : "Bookmark this page (M)";
   for (const [m, row] of markRows) row.classList.toggle("current", onPage.includes(m));

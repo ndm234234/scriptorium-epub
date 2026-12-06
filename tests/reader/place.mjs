@@ -78,13 +78,16 @@ for (const [w, h] of [[W, H - 56], [W, H], [W, H - 56], [H, W], [W, H]]) {
 await p.eval("toggleMarkHere(); 0");
 const M = await p.eval("marks[marks.length - 1].cfi");
 ok(await p.eval("document.getElementById('markBtn').classList.contains('on')"), "bookmark added on this page");
+ok(await p.eval("document.getElementById('pageMark').classList.contains('on')"), "the page shows its ribbon");
 await face("opendyslexic"); await settle(p);
 await p.eval("setFont(30); 0"); await settle(p);
 for (let i = 0; i < 12; i++) { await p.eval("rendition.next().then(() => 0)"); await settle(p); }
 ok(!(await p.eval("document.getElementById('markBtn').classList.contains('on')")), "12 pages on: not on the bookmark page");
+ok(!(await p.eval("document.getElementById('pageMark').classList.contains('on')")), "12 pages on: no ribbon on the page");
 await p.eval(`goToMark(marks.find(m => m.cfi === ${JSON.stringify(M)})); 0`); await settle(p);
 { const v = await vis(p, JSON.stringify(M)); ok(v.at === v.page, `went to the bookmark (page ${v.page}, bookmark on ${v.at})`); }
 ok(await p.eval("document.getElementById('markBtn').classList.contains('on')"), "the bookmark icon shows it");
+ok(await p.eval("document.getElementById('pageMark').classList.contains('on')"), "and the page's ribbon");
 await face("merriweather"); await p.eval("setFont(-40); 0"); await settle(p);
 { const v = await vis(p, JSON.stringify(M)); ok(v.at === v.page, `bookmark page kept after another font change (page ${v.page}, bookmark on ${v.at})`); }
 
