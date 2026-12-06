@@ -1,8 +1,8 @@
 // Reader on a touch phone: bars hidden, middle tap shows them over the text, thirds turn pages.
-// node touch.mjs <base url serving the project folder> <book path under Out/>
+// node touch.mjs <base url serving the project folder> <book path under Job/Publish/>
 import { launch, sleep } from "./cdp.mjs";
 const BASE = process.argv[2], BOOK = process.argv[3];
-const url = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`;
+const url = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`;
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
 const SHOWN = sel => `(e => { if (!e) return false; const s = getComputedStyle(e); return s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > .5; })(document.querySelector('${sel}'))`;

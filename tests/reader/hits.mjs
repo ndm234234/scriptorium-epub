@@ -4,7 +4,7 @@ import { HELPERS } from "./helpers.mjs";
 const [BASE, BOOK, WORD, N = "120", FACE = "book", SIZE = "100"] = process.argv.slice(2);
 const p = await launch({ width: 390, height: 844, touch: true });
 await p.send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("epubReader:prefs", JSON.stringify({ theme: "light", font: ${SIZE}, face: "${FACE}", layout: "book" }));` });
-await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
 await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");
 await p.eval(HELPERS.replace("TOUCH_UI", "touchUi.matches")); await sleep(1000);
 await p.eval(`runSearch(${JSON.stringify(WORD)}); 0`);

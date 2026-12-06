@@ -1,6 +1,6 @@
 // Which folders a book is in, shown in the catalog (docs/superpowers/specs/2026-11-28-book-folders-shown-design.md).
 //   node tests/reader/book-folders.mjs [base]
-// Like folders.mjs, the check builds a library of its own (6 books copied from Out/ under made-up
+// Like folders.mjs, the check builds a library of its own (6 books copied from Job/Publish/ under made-up
 // names) and serves it on a free port; [base] is accepted and not used.
 //   1. a book in no folder: no line on its card, no chips on its page
 //   2. the card line: folders by name, two names then +N, the full list in its title; names are text
@@ -23,12 +23,12 @@ const epubs = dir => readdirSync(dir).flatMap(n => { const f = join(dir, n);
 const LIB = mkdtempSync(join(tmpdir(), "epub-bookfolders-"));
 const book = n => `Jane Doe - A Quiet Harbour ${String(n).padStart(2, "0")}.epub`;
 let made = 0;
-epubs("Out").slice(0, 6).forEach((src, i) => {
+epubs("Job/Publish").slice(0, 6).forEach((src, i) => {
   mkdirSync(join(LIB, "Jane Doe"), { recursive: true }); copyFileSync(src, join(LIB, "Jane Doe", book(i + 1))); made++;
 });
 const server = spawn("python3", ["launchers/library_sync.py", "--serve", LIB, "--port", "0"], { stdio: ["ignore", "pipe", "ignore"] });
 process.on("exit", () => { try { server.kill("SIGKILL"); } catch {} try { rmSync(LIB, { recursive: true, force: true }); } catch {} });
-if (made < 6) { console.log("FAIL: Out/ has too few books"); process.exit(1); }
+if (made < 6) { console.log("FAIL: Job/Publish/ has too few books"); process.exit(1); }
 ok(spawnSync("python3", ["make_server.py", LIB], { encoding: "utf8" }).status === 0, "catalog built for the check");
 const PORT = await new Promise(res => {
   let out = "";

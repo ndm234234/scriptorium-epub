@@ -817,7 +817,7 @@ def collect(paths: list[str]) -> list[Path]:
 def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Make sure every EPUB has a cover readers can find.")
-    parser.add_argument("paths", nargs="*", default=["Out"], help="EPUB files or folders (default: Out)")
+    parser.add_argument("paths", nargs="*", default=["Job/Publish"], help="EPUB files or folders (default: Job/Publish)")
     parser.add_argument("--dry-run", action="store_true", help="only show what would be done")
     parser.add_argument("-y", "--yes", action="store_true", help="fix every book without asking")
     parser.add_argument("--no-generate", action="store_true",

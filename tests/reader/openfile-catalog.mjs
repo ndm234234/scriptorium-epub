@@ -1,7 +1,7 @@
 // The catalog's "Open file" shows the file dialog at once; the file chosen opens in the reader
 // straight away, without the reader's start screen and a second "Choose file". A reload of the
 // reader then shows the start screen (the file was handed over once).
-//   node tests/reader/openfile-catalog.mjs [base] <book under Out/>
+//   node tests/reader/openfile-catalog.mjs [base] <book under Job/Publish/>
 // The check builds a library of its own (the book under a made-up name, a catalog made by
 // make_server.py, served by its own library_sync.py on a free port); [base] is not used.
 import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from "node:fs";
@@ -16,7 +16,7 @@ const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c)
 
 const LIB = mkdtempSync(join(tmpdir(), "epub-openfile-"));
 mkdirSync(join(LIB, "Jane Doe"));
-copyFileSync(join(ROOT, "Out", BOOK), join(LIB, "Jane Doe", "Jane Doe - A Quiet Harbour.epub"));
+copyFileSync(join(ROOT, "Job/Publish", BOOK), join(LIB, "Jane Doe", "Jane Doe - A Quiet Harbour.epub"));
 const server = spawn("python3", [join(ROOT, "launchers/library_sync.py"), "--serve", LIB, "--port", "0"],
                      { stdio: ["ignore", "pipe", "ignore"] });
 process.on("exit", () => { try { server.kill("SIGKILL"); } catch {} try { rmSync(LIB, { recursive: true, force: true }); } catch {} });
@@ -37,7 +37,7 @@ let dialogs = 0;
 p.on(async m => {
   if (m.method !== "Page.fileChooserOpened") return;
   dialogs++;
-  await p.send("DOM.setFileInputFiles", { backendNodeId: m.params.backendNodeId, files: [resolve(ROOT, "Out", BOOK)] });
+  await p.send("DOM.setFileInputFiles", { backendNodeId: m.params.backendNodeId, files: [resolve(ROOT, "Job/Publish", BOOK)] });
 });
 // the start screen's "Choose file" button, watched from the reader's first frame
 await p.send("Page.addScriptToEvaluateOnNewDocument", { source: `

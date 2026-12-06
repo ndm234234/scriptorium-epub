@@ -42,7 +42,7 @@ class Stopped(KeyboardInterrupt):
 
 
 def draft_path(out: Path) -> Path:
-    """A stopped book's draft: in a folder of its own, so epub_rename.py (the files right in In/) leaves it."""
+    """A stopped book's draft: in a folder of its own, so epub_rename.py (the files right in Job/Books/) leaves it."""
     return out.parent / "Drafts" / f"{out.stem} (draft).epub"
 
 

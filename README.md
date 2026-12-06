@@ -40,8 +40,9 @@ See [Open Library launchers](#open-library-launchers) for the details.
 
 ### The scripts
 
-- **`epub_rename.py`** — copies books from `In/` into `Out/Books/<Author>/<Author> - <Title>.epub`,
-  using the author and title stored inside each book, and verifies every copy.
+- **`epub_rename.py`** — copies the books in `Job/Books/` into
+  `Job/Publish/Books/<Author>/<Author> - <Title>.epub`, using the author and title stored inside
+  each book, and verifies every copy.
 - **`make_server.py`** — builds `index.html`, a catalog of a book folder with covers, search,
   sorting and a built-in reader, plus the launchers that serve it as your own library server
   (above). It runs automatically at the end of `epub_rename.py` and can also be used on its own
@@ -50,10 +51,11 @@ See [Open Library launchers](#open-library-launchers) for the details.
   marks the cover picture when the book doesn't, or draws one from the title and author,
   removes references to files the book doesn't contain, and repairs a first page that shows a
   missing picture instead of the cover and pages that strict readers can't open. Asks before changing each book.
-- **`pdf2epub.py`** — turns PDF books from `Pdf/` into EPUB files in `In/`, ready for
-  `epub_rename.py`: real paragraphs instead of printed lines, headings and table of contents,
+- **`pdf2epub.py`** — turns PDF books from `Job/Sources/` into EPUB files in `Job/Books/`: real paragraphs instead of printed lines, headings and table of contents,
   lists, tables, pictures, the first page as the cover. Reads every page with a free offline
   recognition engine (installed by the script on first run), or just the PDF text layer in quick mode.
+- **`md2book.py`** — turns Markdown files from `Job/Sources/` into an EPUB and a PDF each, in
+  `Job/Books/`. Needs the `markdown` package; the PDF is printed by Chrome, Chromium or Edge.
 - **`epub_diff.py`** — compares two versions of a book (say, yesterday's and today's
   `pdf2epub.py` result) and lists what changed, sorted by kind — recognition garbage and loops,
   text missing or added, words read differently, formulas, pictures, punctuation, metadata — each
@@ -61,7 +63,7 @@ See [Open Library launchers](#open-library-launchers) for the details.
   `python3 epub_diff.py old.epub new.epub [--html report.html] [--all]`. Or, with no file names:
   put the older version in `Diff/Old`, the newer in `Diff/New` (several books: the same file name
   in both) and run `python3 epub_diff.py`; each report is also written to `Diff/<book name>.html`.
-  The PDF is found in `Pdf/` by the book's file name (or given with `--pdf`). It also shows both file sizes and,
+  The PDF is found in `Job/Sources/` by the book's file name (or given with `--pdf`). It also shows both file sizes and,
   when the files differ but the book doesn't, why (pages written differently with the same words,
   the archive recompressed — what `fix_cover.py` does).
 
@@ -74,15 +76,35 @@ No dependencies besides Python (`pdf2epub.py` also needs the free
 ```bash
 git clone https://github.com/ndm234234/scriptorium-epub.git
 cd scriptorium-epub
-mkdir In                      # put your .epub files here
-python3 epub_rename.py        # sorts books into Out/ and builds Out/index.html
+mkdir -p Job/Books            # put your books (.epub, .pdf) here
+python3 epub_rename.py        # sorts them into Job/Publish/Books/ and builds Job/Publish/index.html
 ```
 
-Then open `Out/index.html` in a browser.
+Then open `Job/Publish/index.html` in a browser.
+
+### Folders
+
+Everything of yours lives in `Job/`, in the folder you run the scripts from:
+
+```
+Job/
+├── Sources/   what you start from: .pdf and .md files
+├── Books/     every converted book (pdf2epub.py and md2book.py write here)
+└── Publish/   the site, built by epub_rename.py from the books in Books/
+```
+
+Every book lying right in `Books/` goes to the site. To keep one off it, move it into a subfolder,
+say `Job/Books/Private/`: subfolders are left out. A book already on the site stays there until
+you delete it from `Job/Publish/Books/`.
+
+Earlier versions used `Pdf/`, `In/` and `Out/` next to the scripts. To move over: `Pdf/` becomes
+`Job/Sources/`, `In/` becomes `Job/Books/`, `Out/` becomes `Job/Publish/`.
 
 ## Requirements
 
 - Python 3.11 or newer
+- For `md2book.py` only: `pip install markdown`, and Chrome, Chromium or Edge for the PDF
+  (without a browser only the EPUB is made)
 - Optional: Pillow — `pip install pillow` (without it covers are copied at full size)
 - For `pdf2epub.py` only: Poppler — `sudo apt install poppler-utils` (Linux),
   `brew install poppler` (macOS), or on Windows
@@ -112,16 +134,18 @@ python3 pdf2epub.py           # first run: installs the engine (~3 GB, needs int
 python3 epub_rename.py
 ```
 
-`In/` and `Out/` are taken from the **current folder**: run the script where your `In/`
-folder is. `Out/` is created automatically. Books go into `Out/Books/`; the catalog
-(`index.html`, the "Open Library" launchers) sits in `Out/` itself. Books left in `Out/` outside
-`Books/` (the old layout) are listed with a warning: move their folders into `Out/Books/`.
+`Job/` is taken from the **current folder**: run the script where your `Job/` folder is.
+The books lying right in `Job/Books/` are copied into `Job/Publish/Books/` (those in its subfolders
+are left out), and the catalog (`index.html`, the "Open Library" launchers) sits in `Job/Publish/`
+itself. Books left in `Job/Publish/` outside `Books/` (the old layout) are listed with a warning:
+move their folders into `Job/Publish/Books/`.
 
 ```
-In/                                  Out/
+Job/Books/                           Job/Publish/
 ├── a8f3k2.epub          ──►         ├── Books/
-├── x91bd0.epub                      │   ├── Clara Whitmore/
-└── q7mm41.epub                      │   │   ├── Clara Whitmore - The Lantern Keeper.epub
+├── a8f3k2.pdf                       │   ├── Clara Whitmore/
+├── x91bd0.epub                      │   │   ├── Clara Whitmore - The Lantern Keeper.epub
+└── q7mm41.epub                      │   │   ├── Clara Whitmore - The Lantern Keeper.pdf
                                      │   │   └── Clara Whitmore - Paper Harbors.epub
                                      │   └── Oskar Brandt, Mila Fenwick/
                                      │       └── Oskar Brandt, Mila Fenwick - The Clockwork Orchard.epub
@@ -139,14 +163,17 @@ In/                                  Out/
   - `Whitmore, Clara` → `Clara Whitmore` (exactly one comma means "Last, First");
   - `WHITMORE CLARA` → `Whitmore Clara` (all caps → normal case);
   - the same author written with a different word order, case or `ё`/`е`
-    goes into one folder; an existing folder in `Out/Books/` wins.
+    goes into one folder; an existing folder in `Job/Publish/Books/` wins.
 - **Co-authors** — all authors are used, separated by commas; with more than two
   authors the first two are kept followed by `и др.` ("et al.").
-- **Source files are never modified** — books in `In/` are only read; their SHA-256 is
-  checked before and after copying. The script refuses to run if `In` and `Out` overlap.
+- **PDFs come along** — a PDF with the same file name as an EPUB is the same book: it goes
+  beside it under the same new name, and the catalog offers both. A PDF alone goes into
+  `Job/Publish/Books/` under its own name.
+- **Source files are never modified** — books in `Job/Books/` are only read; their SHA-256 is
+  checked before and after copying.
 - **Every copy is verified** byte for byte (SHA-256 and size); a bad copy is removed.
 - **Re-running is safe**:
-  - identical file already in `Out/` → skipped, not rewritten;
+  - identical file already on the site → skipped, not rewritten;
   - different file with the same name → overwritten.
 
 ### Output
@@ -154,17 +181,17 @@ In/                                  Out/
 While working, a single progress line is shown. At the end the results are grouped:
 
 ```
-📚 Found 5 epub file(s) in In/
+📚 Found 5 epub and 0 pdf-only book(s) in Books/
 
 ✅ New (1)
-  [1/1] d.epub  →  Theo Lindqvist/Theo Lindqvist - Notes from the Quiet Hour.epub
+  [1/1] d.epub  →  Books/Theo Lindqvist/Theo Lindqvist - Notes from the Quiet Hour.epub
 
 🔄 Overwritten — existing file was different (1)
-  [1/1] b.epub  →  Clara Whitmore/Clara Whitmore - Paper Harbors.epub
+  [1/1] b.epub  →  Books/Clara Whitmore/Clara Whitmore - Paper Harbors.epub
 
-🟰 Identical — already in Out, skipped (2)
-  [1/2] a.epub  →  Clara Whitmore/Clara Whitmore - The Lantern Keeper.epub
-  [2/2] c.epub  →  Ada Merriweather/Ada Merriweather - The Salt Road.epub
+🟰 Identical — already on the site (2)
+  [1/2] a.epub  →  Books/Clara Whitmore/Clara Whitmore - The Lantern Keeper.epub
+  [2/2] c.epub  →  Books/Ada Merriweather/Ada Merriweather - The Salt Road.epub
 
 ❌ Errors (1)
   [1/1] zz.epub  —  can't read metadata: File is not a zip file
@@ -181,7 +208,7 @@ Constants at the top of `epub_rename.py`:
 
 | Constant            | Default            | Meaning                                   |
 |---------------------|--------------------|-------------------------------------------|
-| `IN_DIR`, `OUT_DIR` | `In`, `Out`        | source and destination folders            |
+| `IN_DIR`, `OUT_DIR` | `Job/Books`, `Job/Publish` | source and destination folders       |
 | `UNKNOWN_AUTHOR`    | `Unknown Author`   | folder for books without an author        |
 | `AUTHOR_SEPARATOR`  | `", "`             | between co-authors                        |
 | `MAX_AUTHORS_SHOWN` | `2`                | more authors than this → shortened        |
@@ -193,7 +220,7 @@ Constants at the top of `epub_rename.py`:
 python3 make_server.py [FOLDER] [--title "My Library"]
 ```
 
-Scans `FOLDER` (default: `Out` in the current folder) recursively and writes:
+Scans `FOLDER` (default: `Job/Publish` in the current folder) recursively and writes:
 
 - `FOLDER/index.html` — the catalog page;
 - `FOLDER/.index/covers/` — small cover copies (reused on the next run; covers of
@@ -559,10 +586,23 @@ The storage is the browser's site data for the library's address. Clearing it (e
 the site settings, or removing the app) removes the books too. The service worker `sw.js` next to
 `index.html` is written by `make_server.py`.
 
+## md2book.py
+
+```bash
+python3 md2book.py                  # every Job/Sources/*.md -> Job/Books/<Author> - <Title>.epub and .pdf
+```
+
+The book's title is its first `# heading` (or the file name); the files are named
+`<Author> - <Title>`, the way `epub_rename.py` names books on the site.
+The author is asked once per run with `AI` already typed in — Enter keeps it, or edit it first
+(on Windows the default is shown in brackets instead). The table of contents is made of
+the headings of the first two levels, and pictures that lie next to the `.md` file go into the
+book. Files already in `Job/Books/` under the same names are overwritten.
+
 ## fix_cover.py
 
 ```bash
-python3 fix_cover.py [PATH ...] [--dry-run] [--yes] [--no-generate]   # default PATH: Out
+python3 fix_cover.py [PATH ...] [--dry-run] [--yes] [--no-generate]   # default PATH: Job/Publish
 ```
 
 Some books have a cover but don't say so: it's only shown on the first page, the cover
@@ -609,40 +649,40 @@ again changes nothing. Run `make_server.py` afterwards to see the covers in the 
 ## pdf2epub.py
 
 ```bash
-python3 pdf2epub.py                 # every Pdf/*.pdf -> In/*.epub
-python3 epub_rename.py              # then sort them into Out/ as usual
+python3 pdf2epub.py                 # every Job/Sources/*.pdf -> Job/Books/*.epub
+python3 epub_rename.py              # then put them on the site
 ```
 
 Its helper modules live in `pdf2epub_parts/`; run only `pdf2epub.py`.
 
-Like `epub_rename.py`, it takes `Pdf/` and `In/` from the **current folder**. Other options:
+Like `epub_rename.py`, it takes `Job/` from the **current folder**. Other options:
 
 ```bash
 python3 pdf2epub.py book.pdf --title "Title" --author "Author"   # one file, set the names
 python3 pdf2epub.py some/folder --out other/folder
-python3 pdf2epub.py --force         # convert again books that are already in In/
+python3 pdf2epub.py --force         # convert again books that are already in Job/Books/
 python3 pdf2epub.py --yes           # never ask questions
 python3 pdf2epub.py --lang uk       # language of the book (normally guessed from the text)
 python3 pdf2epub.py --quick         # only the PDF text layer: seconds instead of hours
-python3 pdf2epub.py --pages 10      # a trial: only the first 10 pages, into In/Preview/
+python3 pdf2epub.py --pages 10      # a trial: only the first 10 pages, into Job/Books/Preview/
 python3 pdf2epub.py --page 23       # a trial of chosen pages: 23, or 20-25,40
-python3 pdf2epub.py --keep-work     # keep In/.pdf2epub-work (recognised pages, report.json)
+python3 pdf2epub.py --keep-work     # keep Job/Books/.pdf2epub-work (recognised pages, report.json)
 ```
 
 **A trial before the long run.** A big book takes hours, so first look at how it comes out:
 
 ```bash
-python3 pdf2epub.py "Pdf/Mila Fenwick - Quiet Rivers.pdf" --pages 10   # ~10 min
-# open In/Preview/Mila Fenwick - Quiet Rivers.epub; if it looks right:
-python3 pdf2epub.py "Pdf/Mila Fenwick - Quiet Rivers.pdf"              # the whole book
+python3 pdf2epub.py "Job/Sources/Mila Fenwick - Quiet Rivers.pdf" --pages 10   # ~10 min
+# open Job/Books/Preview/Mila Fenwick - Quiet Rivers.epub; if it looks right:
+python3 pdf2epub.py "Job/Sources/Mila Fenwick - Quiet Rivers.pdf"              # the whole book
 ```
 
 To look into one page that came out wrong, take just that page: `--page 23` (or several:
 `--page 20-25,40`). A trial without page 1 has no cover.
 
-The trial goes to `In/Preview/` and is made again every time, so it never blocks the
-whole book and `epub_rename.py` does not sort it into the library (it reads only `In/`
-itself). The pages the trial recognised stay in `In/.pdf2epub-work/`: the whole book starts
+The trial goes to `Job/Books/Preview/` and is made again every time, so it never blocks the
+whole book and `epub_rename.py` does not put it on the site (it reads only `Job/Books/`
+itself). The pages the trial recognised stay in `Job/Books/.pdf2epub-work/`: the whole book starts
 from page 11. A printed table of contents that points past the trial pages is not linked
 in the trial; its headings are used instead.
 
@@ -664,14 +704,14 @@ Every page is read from its picture, the way a person reads it, by
 3. All questions (author, title) are asked before the long part starts, so it can run
    unattended. It can be stopped any time (Ctrl+C, power off): the next run goes on from
    the same page, with the title and author given at the start, without asking them again
-   (`--title` / `--author` change them). The work lives in `In/.pdf2epub-work/` and is removed
+   (`--title` / `--author` change them). The work lives in `Job/Books/.pdf2epub-work/` and is removed
    when the book is done. A power cut is the same as Ctrl+C, without the draft: every page is
    written whole or not at all, and carries a checksum, so a page that comes back damaged (a
    shared folder may not reach the disk as surely as the system's own) is made again rather than
    lost; at most the eight pages being read at the moment are read again. The book is on the disk
    before its work is removed.
 4. Stopped with Ctrl+C during the careful pass, it first makes a draft of the whole book to look
-   at: `In/Drafts/<book> (draft).epub`, titled `<title> (draft: 120 of 228 pages checked)`. The
+   at: `Job/Books/Drafts/<book> (draft).epub`, titled `<title> (draft: 120 of 228 pages checked)`. The
    pages checked so far are as they will be; the others are from the fast reading, with its
    mistakes. It takes a few seconds; a second Ctrl+C stops at once, without a draft. The draft is
    in a folder of its own so `epub_rename.py` leaves it; the next stop replaces it, and the
@@ -798,7 +838,7 @@ rm -rf ~/.local/share/pdf2epub ~/.cache/huggingface/hub/models--datalab-to--*
   set them (empty is an error), `--yes` skips the questions; then a book whose title or author
   is not found is not converted until `--title`/`--author` gives it.
 - **Language** is guessed from the text (Russian, Ukrainian or English); `--lang` sets it.
-- PDF files are only read. A book already in `In/` is skipped unless `--force`;
+- PDF files are only read. A book already in `Job/Books/` is skipped unless `--force`;
   a new book is written to a temporary file and checked (every page is valid, every
   listed file is there) before it gets its name.
 
@@ -811,7 +851,7 @@ pictures) are lost on pages that also have text.
 ## Reader checks (tests/reader)
 
 End-to-end checks of the reader in headless Chrome, a touch phone by default (Node 22+ and
-`google-chrome`, no packages). They open real books from `Out/` and look where the text really
+`google-chrome`, no packages). They open real books from `Job/Publish/` and look where the text really
 is on the screen:
 
 ```bash
@@ -864,7 +904,7 @@ The reader checks above (`tests/reader/run.sh "<book>"`) cover the reader itself
   (last name first, no comma), the script can't tell which part is the first name.
 - Genres are not used: many EPUBs don't contain them.
 - Please respect copyright — this repository contains only the scripts; don't commit
-  your books (`In/`, `Out/`, `Pdf/`, `*.epub` and `*.pdf` are in `.gitignore`).
+  your books (`Job/`, `*.epub` and `*.pdf` are in `.gitignore`).
 
 ## License
 

@@ -1,7 +1,7 @@
 // Favorites in the catalog: a star on every cover, and the Favorites folder in the strip, in headless
 // Chrome on a phone.
 //   node tests/reader/favorites.mjs [base]
-// The check builds a library of its own (6 books copied from Out/ under made-up names, a catalog
+// The check builds a library of its own (6 books copied from Job/Publish/ under made-up names, a catalog
 // made by make_server.py, served by its own library_sync.py on a free port), so [base] is not
 // needed and not used; it is accepted so the check can be called like the others.
 //   1. no stars, no folders: no chip, the strip hidden; every card has an empty star (label "Add to
@@ -44,13 +44,13 @@ const epubs = dir => readdirSync(dir).flatMap(n => { const f = join(dir, n);
   return statSync(f).isDirectory() ? epubs(f) : n.endsWith(".epub") ? [f] : []; });
 const LIB = mkdtempSync(join(tmpdir(), "epub-favorites-"));
 const NAMES = [];
-epubs(join(ROOT, "Out")).slice(0, 6).forEach((src, i) => {
+epubs(join(ROOT, "Job/Publish")).slice(0, 6).forEach((src, i) => {
   const name = `Jane Doe/Jane Doe - A Quiet Harbour ${String(i + 1).padStart(2, "0")}.epub`;
   mkdirSync(join(LIB, "Jane Doe"), { recursive: true }); copyFileSync(src, join(LIB, name)); NAMES.push(name);
 });
 const server = spawn("python3", [join(ROOT, "launchers/library_sync.py"), "--serve", LIB, "--port", "0"], { stdio: ["ignore", "pipe", "ignore"] });
 process.on("exit", () => { try { server.kill("SIGKILL"); } catch {} try { rmSync(LIB, { recursive: true, force: true }); } catch {} });
-if (NAMES.length < 6) { console.log("FAIL: Out/ has too few books"); process.exit(1); }
+if (NAMES.length < 6) { console.log("FAIL: Job/Publish/ has too few books"); process.exit(1); }
 const built = spawnSync("python3", [join(ROOT, "make_server.py"), LIB], { encoding: "utf8" });
 ok(built.status === 0, "catalog built for the check");
 const PORT = await new Promise(res => {

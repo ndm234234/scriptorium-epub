@@ -1,5 +1,5 @@
 // Sync, part 1: the reader's local data rules and the account button / panel.
-//   node sync.mjs <base: http://127.0.0.1:PORT of `launchers/library_sync.py --serve ROOT`> <book under Out/> [ROOT]
+//   node sync.mjs <base: http://127.0.0.1:PORT of `launchers/library_sync.py --serve ROOT`> <book under Job/Publish/> [ROOT]
 // ROOT (default ".") is the folder that server serves: the library code is read from ROOT/.sync/code.txt.
 // - the place's time changes only on deliberate moves (a page turn), not on opening, reopening,
 //   resizing or a font change; a book never read before is saved with time 0
@@ -61,7 +61,7 @@ const W = 390, H = 844;
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
 const READY = "typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start";
-const url = base => `${base}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`;
+const url = base => `${base}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`;
 const settle = async p => { await sleep(150); await p.waitFor("!settling", 15000); await sleep(150); };
 const open = async (p, base) => { await p.goto("about:blank"); await p.goto(url(base)); await p.waitFor(READY, 30000); await settle(p); };
 const place = p => p.eval("JSON.stringify(JSON.parse(localStorage.getItem(bookKey)))").then(JSON.parse);
@@ -261,8 +261,8 @@ p.close();
 // ======== part 2: the catalog
 const epubs = dir => readdirSync(dir).flatMap(n => { const f = join(dir, n);
   return statSync(f).isDirectory() ? epubs(f) : n.endsWith(".epub") ? [f] : []; });
-const mine = join(ROOT, "Out", BOOK);
-const two = [mine, epubs(join(ROOT, "Out")).find(f => f !== mine)];
+const mine = join(ROOT, "Job/Publish", BOOK);
+const two = [mine, epubs(join(ROOT, "Job/Publish")).find(f => f !== mine)];
 const LIB = mkdtempSync(join(tmpdir(), "epub-catalog-sync-"));
 const NAMES = ["Jane Doe/Jane Doe - A Quiet Harbour.epub", "John Roe/John Roe - Second Tide.epub"];
 two.forEach((src, i) => { mkdirSync(join(LIB, NAMES[i].split("/")[0]), { recursive: true }); copyFileSync(src, join(LIB, NAMES[i])); });
@@ -405,9 +405,9 @@ await stopServer(srv);
   const LIB3 = mkdtempSync(join(tmpdir(), "epub-reader-sync-"));
   process.on("exit", () => { try { rmSync(LIB3, { recursive: true, force: true }); } catch {} });
   symlinkSync(resolve(ROOT, "reader"), join(LIB3, "reader"));
-  const FILE3 = "Out/Jane Doe/Jane Doe - A Quiet Harbour.epub";
-  mkdirSync(join(LIB3, "Out/Jane Doe"), { recursive: true });
-  copyFileSync(join(ROOT, "Out", BOOK), join(LIB3, FILE3));
+  const FILE3 = "Job/Publish/Jane Doe/Jane Doe - A Quiet Harbour.epub";
+  mkdirSync(join(LIB3, "Job/Publish/Jane Doe"), { recursive: true });
+  copyFileSync(join(ROOT, "Job/Publish", BOOK), join(LIB3, FILE3));
   let S = await startServer(LIB3);
   const PORT3 = S.port, B3 = S.url;
   const CODE3 = readFileSync(join(LIB3, ".sync", "code.txt"), "utf8").trim();

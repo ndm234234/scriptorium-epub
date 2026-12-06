@@ -1,5 +1,5 @@
 // The reading place across font / size changes, reopening, bookmarks and search hits.
-// node place.mjs <base> <book under Out/> <turns before the test> <search word>
+// node place.mjs <base> <book under Job/Publish/> <turns before the test> <search word>
 import { launch, sleep } from "./cdp.mjs";
 import { HELPERS } from "./helpers.mjs";
 const [BASE, BOOK, TURNS = "20", WORD = "что"] = process.argv.slice(2);
@@ -14,7 +14,7 @@ const vis = async (p, cfiExpr) => JSON.parse(await p.eval(`JSON.stringify(__vis(
 const p = await launch({ width: W, height: H, touch: TOUCH });
 await p.send("Page.addScriptToEvaluateOnNewDocument", { source:
   `if (!sessionStorage.x) { sessionStorage.x = 1; localStorage.setItem("epubReader:prefs", JSON.stringify({ theme: "light", font: 100, face: "book", layout: "book" })); }` });
-const URL_ = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`;
+const URL_ = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`;
 const openBook = async () => {
   await p.goto(URL_);
   await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");

@@ -1,6 +1,6 @@
 // A book opened from the catalog (reader.html#book=…) shows "Opening…" from the first frame:
 // the "Choose EPUB file…" screen never flashes before it. Opened on its own, the reader shows it.
-// node opening.mjs <base> <book under Out/>
+// node opening.mjs <base> <book under Job/Publish/>
 import { launch, sleep } from "./cdp.mjs";
 import { readFileSync } from "node:fs";
 const [BASE, BOOK] = process.argv.slice(2);
@@ -38,7 +38,7 @@ p.on(async m => {
     body: Buffer.from(slow ? "" : page).toString("base64"),
   });
 });
-await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
 await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start", 30000);
 const frames = await p.eval("window.__frames"), seen = await p.eval("window.__pickSeen");
 ok(frames > 10, `frames drawn while opening, the reader's script held back a second (${frames})`);

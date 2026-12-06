@@ -8,7 +8,7 @@ const R = sel => `JSON.stringify(document.querySelector('${sel}').getBoundingCli
 const VISIBLE = "[...document.querySelectorAll('#typo [data-pane]')].filter(e => e.offsetParent).map(e => e.dataset.pane).join()";
 for (const [W, H, phone] of [[390, 844, true], [360, 640, true], [1280, 800, false]]) {
   const p = await launch({ width: W, height: H, touch: phone });
-  await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+  await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
   await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");
   await sleep(1200);
   console.log(phone ? `phone ${W}x${H}` : "desktop");

@@ -1,12 +1,12 @@
 // "Bold word starts" (Aa → Font): the switch is on this device only, switching keeps the reading
 // place, and a bookmark made with the bold opens on its page without it (and the reverse).
-// node bold.mjs <base> <book under Out/>
+// node bold.mjs <base> <book under Job/Publish/>
 import { launch, sleep } from "./cdp.mjs";
 import { HELPERS } from "./helpers.mjs";
 const [BASE, BOOK] = process.argv.slice(2);
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
-const URL = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`;
+const URL = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`;
 
 async function open(bold) {
   const p = await launch({ width: 390, height: 844 });

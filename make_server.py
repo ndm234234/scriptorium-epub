@@ -2281,7 +2281,7 @@ def build_page(books: list[dict], title: str, build: str) -> str:
 def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Create index.html catalog for EPUB books in a folder.")
-    parser.add_argument("folder", nargs="?", default="Out", help="folder with books (default: Out in the current folder)")
+    parser.add_argument("folder", nargs="?", default="Job/Publish", help="folder with books (default: Job/Publish in the current folder)")
     parser.add_argument("--title", help="catalog title (default: Books)")
     args = parser.parse_args()
     return build_index(Path(args.folder), args.title)

@@ -10,7 +10,7 @@ is also written to Diff/<book name>.html.
 
 Every change is shown with the PDF page it is on, so it can be checked by eye against the
 source. The page is found by the words around the change in the PDF's own text (pdftotext,
-from Poppler); the PDF is looked up in Pdf/ by the book's file name, or given with --pdf.
+from Poppler); the PDF is looked up in Job/Sources/ by the book's file name, or given with --pdf.
 
 Changes are sorted by kind, so the few that matter don't drown in the many small ones:
 recognition garbage and loops, text missing or added, words read differently, formulas,
@@ -314,7 +314,7 @@ class PageFinder:
 
 def find_pdf(*epubs: Path) -> Path | None:
     for epub in epubs:
-        for folder in (Path.cwd() / "Pdf", SCRIPT_DIR / "Pdf", epub.parent):
+        for folder in (Path.cwd() / "Job" / "Sources", SCRIPT_DIR / "Job" / "Sources", epub.parent):
             pdf = folder / (epub.stem + ".pdf")
             if pdf.is_file():
                 return pdf
@@ -756,7 +756,7 @@ def main(argv=None):
                f"and writes each report to {DIFF_DIR}/<book name>.html.")
     ap.add_argument("old", type=Path, nargs="?", help="the older EPUB")
     ap.add_argument("new", type=Path, nargs="?", help="the newer EPUB")
-    ap.add_argument("--pdf", type=Path, help="the source PDF, for page numbers (default: Pdf/<book name>.pdf)")
+    ap.add_argument("--pdf", type=Path, help="the source PDF, for page numbers (default: Job/Sources/<book name>.pdf)")
     ap.add_argument("--html", type=Path, help="also write the report as a web page")
     ap.add_argument("--all", action="store_true", help="show every change, not the first few of each kind")
     args = ap.parse_args(argv)

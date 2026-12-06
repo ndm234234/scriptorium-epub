@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Copy EPUB files from the In folder to Out/Books/<Authors>/<Authors> - <Title>.epub.
+"""Copy the books in Job/Books to Job/Publish/Books/<Authors>/<Authors> - <Title>.epub.
 
-The catalog (index.html, launchers) is built in Out/ itself, next to Books/.
+Run it from the folder that contains Job/. Every book lying right in Job/Books goes to the
+site; books in its subfolders (say, Job/Books/Private) are left out. A PDF with the same
+file name as an EPUB is the same book and goes with it under the same new name, a PDF alone
+goes into Publish/Books/ as it is.
+The catalog (index.html, launchers) is built in Job/Publish itself, next to Books/.
 
 Author and title are taken from the book metadata (the OPF file inside the EPUB).
-Source files in In are only read, never modified.
+Source files in Job/Books are only read, never modified.
 Uses only the Python standard library.
 """
 
@@ -19,9 +23,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # real location (symlinks resolved)
-BASE_DIR = Path.cwd()                         # In/ and Out/ are taken from the current folder
-IN_DIR = BASE_DIR / "In"
-OUT_DIR = BASE_DIR / "Out"
+BASE_DIR = Path.cwd() / "Job"                 # Job/ is taken from the current folder
+IN_DIR = BASE_DIR / "Books"                   # the converted books; its subfolders are left out
+OUT_DIR = BASE_DIR / "Publish"                # the site
 BOOKS_DIR = OUT_DIR / "Books"                 # author folders live here
 UNKNOWN_AUTHOR = "Unknown Author"
 AUTHOR_SEPARATOR = ", "   # between co-authors (" - " separates authors from the title)
@@ -95,8 +99,8 @@ def normalize_author(raw: str) -> str:
         last, first = (p.strip() for p in name.split(","))
         if last and first:
             name = f"{first} {last}"
-    # All-caps name -> normal case
-    if name.isupper():
+    # All-caps name -> normal case; a single all-caps word is an abbreviation ("AI") and stays
+    if name.isupper() and " " in name:
         name = name.title()
     return name
 
@@ -113,7 +117,7 @@ def author_key(name: str) -> tuple[str, ...]:
 def build_author_names(raw_authors: list[str]) -> dict[tuple[str, ...], str]:
     """Pick a single spelling for each author, used as the folder name.
 
-    Priority: an existing folder in Out/Books, then the most frequent
+    Priority: an existing folder in Publish/Books, then the most frequent
     spelling among the books in the current run.
     """
     names: dict[tuple[str, ...], str] = {}
@@ -141,13 +145,13 @@ def file_hash(path: Path) -> str:
 GROUPS = {
     "new": ("✅", "New"),
     "overwritten": ("🔄", "Overwritten — existing file was different"),
-    "same": ("🟰", "Identical — already in Out, skipped"),
+    "same": ("🟰", "Identical — already on the site"),
     "error": ("❌", "Errors"),
 }
 
 
 def process_book(book: Path, book_meta, author_names) -> tuple[str, str, str]:
-    """Copy one book and verify it. Returns (status, sort key, report line)."""
+    """Copy one book (and its PDF, if any) and verify it. Returns (status, sort key, report line)."""
     if isinstance(book_meta, Exception):
         return "error", book.name, f"{book.name}  —  can't read metadata: {book_meta}"
     authors, title = book_meta
@@ -172,38 +176,50 @@ def process_book(book: Path, book_meta, author_names) -> tuple[str, str, str]:
     # The file name keeps the full author string (e.g. trailing "и др."), which
     # is not allowed at the end of a folder name
     file_name = sanitize(f"{display_author or safe_author} - {safe_title}", book.stem) + ".epub"
-    target = author_dir / file_name
+    status, rel, line = copy_verified(book, author_dir / file_name)
+    # The same book as a PDF (same file name) goes with it, under the same new name
+    pdf = book.with_suffix(".pdf")
+    if status != "error" and pdf.is_file():
+        pdf_status = copy_verified(pdf, (author_dir / file_name).with_suffix(".pdf"))
+        if pdf_status[0] == "error":
+            return pdf_status
+        line += " (+ pdf)"
+        if status == "same":
+            status = pdf_status[0]
+    return status, rel, line
+
+
+def copy_verified(src: Path, target: Path) -> tuple[str, str, str]:
+    """Copy a file to its place in Publish/Books/ and verify the copy; the source is only read."""
     rel = str(target.relative_to(OUT_DIR))
-    line = f"{book.name}  →  {rel}"
+    line = f"{src.name}  →  {rel}"
     exists = target.exists()
+    src_hash = file_hash(src)  # hash of the original BEFORE copying
 
-    src_hash = file_hash(book)  # hash of the original BEFORE copying
-
-    # Already in Out and identical byte for byte -> nothing to do
-    if exists and target.stat().st_size == book.stat().st_size \
-            and file_hash(target) == src_hash:
+    # Already on the site and identical byte for byte -> nothing to do
+    if exists and target.stat().st_size == src.stat().st_size and file_hash(target) == src_hash:
         return "same", rel, line
 
-    shutil.copy2(book, target)  # source is only read; the file in Out is overwritten
+    shutil.copy2(src, target)  # a different file already there is overwritten
 
-    # Check 1: the original in In has not changed
-    if file_hash(book) != src_hash:
-        return "error", book.name, f"{book.name}  —  source file changed during processing!"
+    # Check 1: the original has not changed
+    if file_hash(src) != src_hash:
+        return "error", src.name, f"{src.name}  —  source file changed during processing!"
 
     # Check 2: the copy matches the original byte for byte
-    if file_hash(target) != src_hash or book.stat().st_size != target.stat().st_size:
+    if file_hash(target) != src_hash or src.stat().st_size != target.stat().st_size:
         target.unlink(missing_ok=True)
-        return "error", book.name, f"{book.name}  —  copy doesn't match the original, removed"
+        return "error", src.name, f"{src.name}  —  copy doesn't match the original, removed"
 
     return ("overwritten" if exists else "new"), rel, line
 
 
 def warn_old_layout() -> None:
-    """Point at books still in Out/ outside Books/ (the old layout): they'd show twice in the catalog."""
+    """Point at books in Publish/ outside Books/ (the old layout): they'd show twice in the catalog."""
     stray = sorted(p for p in OUT_DIR.rglob("*.epub")
                    if p.is_file() and BOOKS_DIR not in p.parents and ".index" not in p.parts)
     if stray:
-        print(f"⚠️  {len(stray)} book(s) are outside Out/Books — move their folders into Out/Books:")
+        print(f"⚠️  {len(stray)} book(s) are outside Publish/Books — move their folders into Publish/Books:")
         for p in stray[:10]:
             print(f"  {p.relative_to(OUT_DIR)}")
         if len(stray) > 10:
@@ -216,23 +232,20 @@ def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     if not IN_DIR.is_dir():
         print(f"❌ Folder not found: {IN_DIR}")
-        print("   Run the script from a folder that contains In/ with your .epub files.")
-        return 1
-    # Protect sources: Out must not be the same as In or nested inside it
-    in_real, out_real = IN_DIR.resolve(), OUT_DIR.resolve()
-    if out_real == in_real or in_real in out_real.parents or out_real in in_real.parents:
-        print(f"❌ In and Out folders must not be the same or nested in each other:\n"
-              f"  In:  {in_real}\n  Out: {out_real}")
+        print("   Run the script from a folder that contains Job/Books with your books.")
         return 1
     BOOKS_DIR.mkdir(parents=True, exist_ok=True)
     warn_old_layout()
 
-    books = sorted(p for p in IN_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".epub")
-    if not books:
-        print(f"📭 No epub files found in {IN_DIR}")
-        return 0
+    loose = sorted(p for p in IN_DIR.iterdir() if p.is_file())
+    books = [p for p in loose if p.suffix.lower() == ".epub"]
+    # PDFs with no EPUB of the same name: books of their own, they keep their names
+    lone_pdfs = [p for p in loose if p.suffix.lower() == ".pdf" and p.with_suffix(".epub") not in books]
+    if not books and not lone_pdfs:
+        print(f"📭 No books found in {IN_DIR} — the catalog is rebuilt from what is already on the site")
 
-    print(f"📚 Found {len(books)} epub file(s) in {IN_DIR.name}/\n")
+    if books or lone_pdfs:
+        print(f"📚 Found {len(books)} epub and {len(lone_pdfs)} pdf-only book(s) in {IN_DIR.name}/\n")
     # Pass 1: read metadata of all books to unify author names
     meta: dict[Path, tuple[list[str], str] | Exception] = {}
     for book in books:
@@ -252,6 +265,9 @@ def main() -> int:
         if show_progress:
             print(f"\r\033[K⏳ [{n}/{len(books)}] {book.name}", end="", flush=True)
         status, sort_key, text = process_book(book, meta[book], author_names)
+        results[status].append((sort_key, text))
+    for pdf in lone_pdfs:
+        status, sort_key, text = copy_verified(pdf, BOOKS_DIR / pdf.name)
         results[status].append((sort_key, text))
     if show_progress:
         print("\r\033[K", end="")
@@ -273,7 +289,7 @@ def main() -> int:
     if count["new"] or count["overwritten"]:
         print("🔒 All copies verified by SHA-256, source files untouched")
 
-    # Rebuild the catalog Out/index.html (make_server.py lives next to this script)
+    # Rebuild the catalog Publish/index.html (make_server.py lives next to this script)
     print("\n🗂  Building catalog...")
     try:
         sys.path.insert(0, str(SCRIPT_DIR))

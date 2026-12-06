@@ -1,7 +1,7 @@
 // The reader opened by the catalog's "Open file" (reader.html#from=catalog): its "Catalog" button
 // is there, before and after a file is chosen, and leads back to the catalog. Opened on its own
 // (no catalog around it), there is no such button.
-// node openfile.mjs <base> <book under Out/>   (OUT=dir: where Out/ is, if not here)
+// node openfile.mjs <base> <book under Job/Publish/>   (OUT=dir: where Job/Publish/ is, if not here)
 import { launch, sleep } from "./cdp.mjs";
 import { resolve } from "node:path";
 const [BASE, BOOK] = process.argv.slice(2);
@@ -23,7 +23,7 @@ ok(await p.eval(shown), "from the catalog's Open file: the Catalog button, befor
 // choose a file, as the file dialog does
 const { root } = await p.send("DOM.getDocument");
 const { nodeId } = await p.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
-await p.send("DOM.setFileInputFiles", { nodeId, files: [resolve(process.env.OUT || "Out", BOOK)] });
+await p.send("DOM.setFileInputFiles", { nodeId, files: [resolve(process.env.OUT || "Job/Publish", BOOK)] });
 await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start", 30000);
 await sleep(300);
 ok(await p.eval("(e => !e.classList.contains('hidden'))(document.getElementById('back'))"),

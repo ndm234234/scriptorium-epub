@@ -3,13 +3,13 @@
 // there a page after this one" test had no room for that: on the page before a chapter's last it
 // said "no" and went on to the next chapter, skipping the last page (going back found it).
 // Headless Chrome scrolls in whole pixels, so the phone's reading is put in by hand here.
-// node subpixel.mjs <base> <book under Out/>
+// node subpixel.mjs <base> <book under Job/Publish/>
 import { launch, sleep } from "./cdp.mjs";
 const [BASE, BOOK] = process.argv.slice(2);
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
 const p = await launch({ width: 390, height: 844, touch: true });
-await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
 await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");
 await sleep(800);
 const where = () => p.eval(`(l => [l.index, l.displayed.page, l.displayed.total].join(","))(rendition.location.start)`)

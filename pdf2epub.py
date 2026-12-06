@@ -6,8 +6,8 @@ Usage:
                         [--lang CODE] [--force] [--yes] [--quick] [--pages N | --page LIST]
                         [--keep-work]
 
-By default every .pdf in ./Pdf is converted into ./In/<same name>.epub, so that
-epub_rename.py can then sort the new books into Out/Books/ like any other EPUB.
+By default every .pdf in ./Job/Sources is converted into ./Job/Books/<same name>.epub.
+epub_rename.py then puts them on the site (Job/Publish/Books/) like any other EPUB.
 The PDF files are only read, never changed.
 
 Every page is recognised from its picture by Marker (free, offline), read twice (fast and
@@ -67,9 +67,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-BASE_DIR = Path.cwd()                  # Pdf/ and In/ are taken from the current folder
-PDF_DIR = BASE_DIR / "Pdf"
-OUT_DIR = BASE_DIR / "In"
+BASE_DIR = Path.cwd() / "Job"          # Job/ is taken from the current folder
+PDF_DIR = BASE_DIR / "Sources"
+OUT_DIR = BASE_DIR / "Books"
 TOOLS = ("pdftohtml", "pdftoppm", "pdfinfo", "pdfimages", "pdftotext")
 
 HEADING_RATIO = 1.15      # a line this much bigger than the body text is a heading
@@ -1521,9 +1521,9 @@ def page_list(spec: str) -> set[int]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Turn PDF books into EPUB (Pdf/*.pdf -> In/*.epub).")
+    ap = argparse.ArgumentParser(description="Turn PDF books into EPUB (Job/Sources/*.pdf -> Job/Books/*.epub).")
     ap.add_argument("paths", nargs="*", type=Path, help="PDF files or folders (default: ./Pdf)")
-    ap.add_argument("--out", type=Path, default=OUT_DIR, help="output folder (default: ./In)")
+    ap.add_argument("--out", type=Path, default=OUT_DIR, help="output folder (default: ./Job/Books)")
     ap.add_argument("--title", help="book title (for a single PDF)")
     ap.add_argument("--author", help="book author (for a single PDF)")
     ap.add_argument("--lang", help="language code, e.g. ru, uk, en (default: guessed from the text)")
@@ -1537,7 +1537,7 @@ def main() -> int:
     ap.add_argument("--page", metavar="LIST",
                     help="a trial of these pages only, e.g. 23 or 20-25,40, into <out>/Preview/ (like --pages)")
     ap.add_argument("--keep-work", action="store_true",
-                    help="keep the recognition work folder (In/.pdf2epub-work) after the book is done")
+                    help="keep the recognition work folder (Job/Books/.pdf2epub-work) after the book is done")
     args = ap.parse_args()
     if args.pages is not None and args.pages < 1:
         ap.error("--pages must be 1 or more")
@@ -1642,7 +1642,7 @@ def main() -> int:
         print(f"Have a look; the whole book: the same command without {'--pages' if args.pages else '--page'}"
               + (" (the pages recognised now are not read again)" if engine else ""))
     elif done:
-        print("Next: python3 epub_rename.py  (sorts them into Out/Books/ and updates the catalog)")
+        print("Next: python3 epub_rename.py  (puts them on the site, Job/Publish/Books/, and updates the catalog)")
     return 1 if failed else 0
 
 

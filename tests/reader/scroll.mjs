@@ -1,5 +1,5 @@
 // "Scroll text" (Aa → Layout): the book as one continuous ribbon, scrolled bottom to top.
-// node scroll.mjs <base> <book under Out/> [search word]   env BOLD=1: with bold word starts
+// node scroll.mjs <base> <book under Job/Publish/> [search word]   env BOLD=1: with bold word starts
 // - the checkbox switches to scroll mode and back, keeping the first visible word (± one line)
 // - continuous: past a chapter's end the next chapter follows in the same scroll
 // - the reader's own scroll saves the place with a newer time; opening, switching, a font change
@@ -14,7 +14,7 @@ import { HELPERS } from "./helpers.mjs";
 const [BASE, BOOK, WORD = "что"] = process.argv.slice(2);
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
-const URL_ = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`;
+const URL_ = `${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`;
 const READY = "typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start";
 const settle = async p => { await sleep(200); await p.waitFor("!settling", 15000); await sleep(250); };
 const J = async (p, expr) => JSON.parse(await p.eval(`JSON.stringify(${expr}) || "null"`));

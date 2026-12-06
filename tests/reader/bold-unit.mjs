@@ -1,6 +1,6 @@
 // Bold word starts (reader/bold.js), in the page: the wrapping and unwrapping of word starts, and
 // every address (CFI) the same with the bold as without it, both ways, in a real book.
-// node bold-unit.mjs <base> <book under Out/>
+// node bold-unit.mjs <base> <book under Job/Publish/>
 import { launch, sleep } from "./cdp.mjs";
 const [BASE, BOOK] = process.argv.slice(2);
 let fails = 0;
@@ -64,7 +64,7 @@ p.close();
 
 // 3. addresses in a book: made with the bold = made without; resolved with the bold = without
 const b = await launch({ width: 390, height: 844 });
-await b.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+await b.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
 await b.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");
 await sleep(800);
 // chapters of 3 pages or more

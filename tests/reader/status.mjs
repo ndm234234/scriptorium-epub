@@ -5,7 +5,7 @@ const [BASE, BOOK] = process.argv.slice(2);
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? "  ok   " : "  FAIL ") + msg); if (!c) fails++; };
 const p = await launch({ width: 390, height: 844, touch: true });
-await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Out/" + BOOK)}`);
+await p.goto(`${BASE}/reader/reader.html#book=${encodeURIComponent("../Job/Publish/" + BOOK)}`);
 await p.waitFor("typeof rendition !== 'undefined' && rendition && rendition.location && rendition.location.start");
 await p.waitFor("locationsReady", 120000);
 for (let i = 0; i < 6; i++) { await p.eval("rendition.next()"); await sleep(600); }

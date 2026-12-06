@@ -1,6 +1,6 @@
 // The catalog returns to where you were (local only, never synced), in headless Chrome on a phone.
 //   node tests/reader/catalog-place.mjs [base]
-// The check builds a library of its own (30 books copied from Out/ under made-up names, a catalog
+// The check builds a library of its own (30 books copied from Job/Publish/ under made-up names, a catalog
 // made by make_server.py, served by its own library_sync.py on a free port), so [base] is not
 // needed and not used; it is accepted so the check can be called like the others.
 //   1. installed app, "Recently opened": scroll to the 15th book, open the one at the top, read 3
@@ -25,14 +25,14 @@ const epubs = dir => readdirSync(dir).flatMap(n => { const f = join(dir, n);
   return statSync(f).isDirectory() ? epubs(f) : n.endsWith(".epub") ? [f] : []; });
 const LIB = mkdtempSync(join(tmpdir(), "epub-catalog-place-"));
 const NAMES = [];
-epubs(join(ROOT, "Out")).slice(0, 30).forEach((src, i) => {
+epubs(join(ROOT, "Job/Publish")).slice(0, 30).forEach((src, i) => {
   const n = String(i + 1).padStart(2, "0"), who = i % 3 === 2 ? "John Roe" : "Jane Doe";
   const name = `${who}/${who} - ${i % 3 === 2 ? "Second Tide" : "A Quiet Harbour"} ${n}.epub`;
   mkdirSync(join(LIB, who), { recursive: true }); copyFileSync(src, join(LIB, name)); NAMES.push(name);
 });
 const server = spawn("python3", [join(ROOT, "launchers/library_sync.py"), "--serve", LIB, "--port", "0"], { stdio: ["ignore", "pipe", "ignore"] });
 process.on("exit", () => { try { server.kill("SIGKILL"); } catch {} try { rmSync(LIB, { recursive: true, force: true }); } catch {} });
-if (NAMES.length < 25) { console.log("FAIL: Out/ has too few books"); process.exit(1); }
+if (NAMES.length < 25) { console.log("FAIL: Job/Publish/ has too few books"); process.exit(1); }
 const built = spawnSync("python3", [join(ROOT, "make_server.py"), LIB], { encoding: "utf8" });
 ok(built.status === 0, "catalog built for the check");
 // started after the catalog is built (the server sees the files either way)

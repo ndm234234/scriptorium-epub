@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end checks of the reader in headless Chrome (a touch phone by default).
 #   tests/reader/run.sh "Author/Author - Title.epub" ["Other/Other - Book.epub" ...]
-# Books are paths under Out/. Several books run side by side. FULL=1: all fonts at 80/100/150/200%.
+# Books are paths under Job/Publish/. Several books run side by side. FULL=1: all fonts at 80/100/150/200%.
 # Needs google-chrome and Node 22+. Each check prints "ok"/"FAIL" lines and ends "ALL OK" or "N FAILED".
 set -u
 cd "$(dirname "$0")/../.."
